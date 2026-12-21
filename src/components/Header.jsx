@@ -1,21 +1,15 @@
 import React from 'react';
-import { Film, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Film, Volume2, VolumeX } from 'lucide-react';
 
 /**
- * Sticky application navigation bar with mode tabs, quick demo trigger, and audio toggle.
+ * Sticky nav. Tabs appear only once the user has tickets and is not mid-processing.
  */
-export default function Header({
-  activeTab,
-  onSelectTab,
-  ticketCount,
-  onLoadDemo,
-  soundOn,
-  onToggleSound,
-}) {
+export default function Header({ activeTab, onSelectTab, ticketCount, soundOn, onToggleSound }) {
+  const showNav = ticketCount > 0 && activeTab !== 'processing';
   const tabs = [
-    { id: 'upload', label: 'UPLOAD' },
-    { id: 'review', label: `REVIEW (${ticketCount})` },
     { id: 'wrapped', label: 'WRAPPED' },
+    { id: 'review', label: `EDIT TICKETS (${ticketCount})` },
+    { id: 'upload', label: '+ ADD MORE' },
   ];
 
   return (
@@ -35,41 +29,35 @@ export default function Header({
           </div>
         </div>
 
-        <nav className="flex items-center gap-1 font-mono-tech text-[10.5px] font-bold">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => onSelectTab(tab.id)}
-              className={`px-3 py-1.5 border-2 transition-all ${
-                activeTab === tab.id
-                  ? 'bg-[#b8ff2c] text-black border-black shadow-hard-black'
-                  : 'bg-white/5 text-white/80 border-white/15 hover:bg-white/10'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </nav>
+        {showNav && (
+          <nav className="flex items-center gap-1 font-mono-tech text-[10.5px] font-bold">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => onSelectTab(tab.id)}
+                className={`px-3 py-1.5 border-2 transition-all ${
+                  activeTab === tab.id
+                    ? 'bg-[#b8ff2c] text-black border-black shadow-hard-black'
+                    : 'bg-white/5 text-white/80 border-white/15 hover:bg-white/10'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        )}
 
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={onLoadDemo}
-            className="px-2.5 py-1.5 bg-[#ff4d9d] text-white font-mono-tech text-[10px] font-bold border-2 border-black shadow-hard-black hidden sm:flex items-center gap-1"
-          >
-            <Sparkles className="w-3 h-3" /> DEMO 2026
-          </button>
-          <button
-            onClick={onToggleSound}
-            className="p-2 bg-white/10 border border-white/15 hover:bg-white/20"
-            aria-label="Toggle Sound"
-          >
-            {soundOn ? (
-              <Volume2 className="w-4 h-4 text-[#b8ff2c]" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-white/50" />
-            )}
-          </button>
-        </div>
+        <button
+          onClick={onToggleSound}
+          className="p-2 bg-white/10 border border-white/15 hover:bg-white/20"
+          aria-label="Toggle Sound"
+        >
+          {soundOn ? (
+            <Volume2 className="w-4 h-4 text-[#b8ff2c]" />
+          ) : (
+            <VolumeX className="w-4 h-4 text-white/50" />
+          )}
+        </button>
       </div>
     </header>
   );

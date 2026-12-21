@@ -56,7 +56,6 @@ export default function StorySlideContent({
   pal,
   stats,
   activeTickets,
-  isDemoMode,
   profile,
   bufferMins,
   onToggleBuffer,
@@ -99,7 +98,7 @@ export default function StorySlideContent({
         >
           <div className="relative z-10 text-center pt-1">
             <span className="inline-block px-2.5 py-0.5 bg-[#b8ff2c] text-black font-mono-tech text-[9px] font-bold border-2 border-black shadow-hard-black -rotate-2">
-              {isDemoMode ? 'DEMO 2026 SLATE' : '2026 CINEMA EDITION'}
+              2026 CINEMA EDITION
             </span>
             <h1 className="font-display text-4xl sm:text-5xl leading-[0.86] mt-2 drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]">
               YOUR 2026

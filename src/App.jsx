@@ -3,23 +3,16 @@ import {
   STORAGE_KEY,
   PROFILE_KEY,
   POSTERS_KEY,
-  API_KEY_STORAGE,
-  TMDB_KEY_STORAGE,
-  GEMINI_MODEL,
   DEFAULT_PROFILE,
   SLIDE_META,
 } from './data/constants.js';
-import { DEMO_TICKETS } from './data/demoTickets.js';
 import { normalizeStr, toNullableNum, safeLoadJSON } from './utils/formatters.js';
 import { findDuplicateGroups, mergeTicketPair, computeStats } from './utils/analytics.js';
 import { sfx } from './utils/audio.js';
 import { buildZipBlob } from './utils/zipBuilder.js';
 import {
-  cleanApiKey,
   getEnvGeminiKey,
   compressImageToDataUrl,
-  testGeminiApiKey,
-  makeFallbackTicket,
   extractTicketWithGemini,
 } from './services/geminiVision.js';
 import {
@@ -30,6 +23,7 @@ import {
 import { renderShareSlideCanvas } from './services/canvasExporter.js';
 import Header from './components/Header.jsx';
 import UploadTab from './components/UploadTab.jsx';
+import ProcessingScreen from './components/ProcessingScreen.jsx';
 import ReviewTab from './components/ReviewTab.jsx';
 import WrappedDeck from './components/WrappedDeck.jsx';
 import ShareStudioModal from './components/ShareStudioModal.jsx';
@@ -52,33 +46,31 @@ const INITIAL_MANUAL_DRAFT = {
   currency: '₹',
 };
 
-export default function App() {
-  const envKey = useMemo(() => getEnvGeminiKey(), []);
-  const envTmdbKey = useMemo(() => getEnvTmdbKey(), []);
+/** Loads persisted tickets, dropping any leftover demo rows from earlier builds. */
+function loadTickets() {
+  const saved = safeLoadJSON(STORAGE_KEY, []);
+  return Array.isArray(saved) ? saved.filter((t) => !String(t?.id || '').startsWith('demo-')) : [];
+}
 
-  const [tickets, setTickets] = useState(() => safeLoadJSON(STORAGE_KEY, DEMO_TICKETS));
-  const [isDemoMode, setIsDemoMode] = useState(() => !localStorage.getItem(STORAGE_KEY));
+/** Collapses duplicate screenshots (e.g. order page + M-Ticket QR) into single tickets. */
+function autoMergeDuplicates(list) {
+  const groups = findDuplicateGroups(list);
+  if (groups.length === 0) return list;
+  const drop = new Set(groups.flat().map((t) => t.id));
+  return [...groups.map(mergeTicketPair), ...list.filter((t) => !drop.has(t.id))];
+}
+
+export default function App() {
+  const geminiKey = useMemo(() => getEnvGeminiKey(), []);
+  const tmdbKey = useMemo(() => getEnvTmdbKey(), []);
+
+  const [tickets, setTickets] = useState(loadTickets);
   const [customPosters, setCustomPosters] = useState(() => safeLoadJSON(POSTERS_KEY, {}));
   const [profile, setProfile] = useState(() => safeLoadJSON(PROFILE_KEY, DEFAULT_PROFILE));
-  const [apiKey, setApiKey] = useState(() => {
-    try {
-      const saved = localStorage.getItem(API_KEY_STORAGE);
-      return saved !== null ? saved : envKey;
-    } catch {
-      return envKey;
-    }
-  });
-  const [tmdbKey, setTmdbKey] = useState(() => {
-    try {
-      const saved = localStorage.getItem(TMDB_KEY_STORAGE);
-      return saved !== null ? saved : envTmdbKey;
-    } catch {
-      return envTmdbKey;
-    }
-  });
   const [enriching, setEnriching] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('wrapped');
+  // 'upload' | 'processing' | 'wrapped' | 'review'
+  const [activeTab, setActiveTab] = useState(() => (loadTickets().length > 0 ? 'wrapped' : 'upload'));
   const [splitMode, setSplitMode] = useState('full');
   const [bufferMins, setBufferMins] = useState(0);
   const [soundOn, setSoundOn] = useState(true);
@@ -92,9 +84,8 @@ export default function App() {
   const [previewSlideId, setPreviewSlideId] = useState(11);
   const [exportBusy, setExportBusy] = useState(false);
 
-  const [uploading, setUploading] = useState(false);
   const [ocrProgress, setOcrProgress] = useState({ current: 0, total: 0 });
-  const [keyTestState, setKeyTestState] = useState({ status: 'idle', msg: '' });
+  const [uploadErrors, setUploadErrors] = useState([]);
   const [editingId, setEditingId] = useState(null);
   const [editDraft, setEditDraft] = useState(null);
   const [reviewThumbs, setReviewThumbs] = useState({});
@@ -116,8 +107,6 @@ export default function App() {
   useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tickets)); } catch {} }, [tickets]);
   useEffect(() => { try { localStorage.setItem(POSTERS_KEY, JSON.stringify(customPosters)); } catch {} }, [customPosters]);
   useEffect(() => { try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch {} }, [profile]);
-  useEffect(() => { try { localStorage.setItem(API_KEY_STORAGE, apiKey); } catch {} }, [apiKey]);
-  useEffect(() => { try { localStorage.setItem(TMDB_KEY_STORAGE, tmdbKey); } catch {} }, [tmdbKey]);
 
   const activeTickets = useMemo(() => tickets.filter((t) => t.status !== 'duplicate_skipped'), [tickets]);
   const duplicateGroups = useMemo(() => findDuplicateGroups(tickets), [tickets]);
@@ -162,38 +151,22 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [activeTab, shareOpen, selectedPosterTicket, previewThumb, slideIdx, goSlide]);
 
-  const handleChangeApiKey = (val) => {
-    setApiKey(val);
-    if (keyTestState.status !== 'idle') setKeyTestState({ status: 'idle', msg: '' });
-  };
-
-  const handleTestKey = async () => {
-    setKeyTestState({ status: 'testing', msg: 'Checking key with Gemini API...' });
-    try {
-      await testGeminiApiKey(apiKey);
-      setKeyTestState({ status: 'ok', msg: `Key valid! Ready to scan with ${GEMINI_MODEL}.` });
-      showToast('Gemini API key verified!');
-    } catch (err) {
-      setKeyTestState({ status: 'err', msg: err.message || 'Key check failed.' });
-      showToast(err.message || 'Key check failed.', 'err');
-    }
-  };
-
   const handleFiles = async (fileList) => {
+    if (activeTab === 'processing') return;
     const files = Array.from(fileList || []).filter(
       (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(f.name)
     );
     if (files.length === 0) {
-      showToast('Drop PNG, JPG, or WebP screenshots.', 'err');
+      setUploadErrors(['Drop PNG, JPG, or WebP screenshots.']);
       return;
     }
-    const key = cleanApiKey(apiKey);
-    setUploading(true);
-    setOcrProgress({ current: 0, total: files.length });
 
-    let ocrOk = 0;
-    let ocrFallback = 0;
+    setUploadErrors([]);
+    setActiveTab('processing');
+    setOcrProgress({ current: 1, total: files.length });
+
     const extracted = [];
+    const errors = [];
     const newThumbs = {};
 
     for (let i = 0; i < files.length; i++) {
@@ -202,44 +175,27 @@ export default function App() {
       try {
         const compressed = await compressImageToDataUrl(file);
         const thumbUrl = await compressImageToDataUrl(file, 520, 0.72);
-        if (key) {
-          try {
-            const rawItem = await extractTicketWithGemini(compressed, key, file.name);
-            const { ticket: enrichedItem } = await enrichTicketMetadata(rawItem, tmdbKey);
-            extracted.push(enrichedItem);
-            if (thumbUrl) newThumbs[enrichedItem.id] = thumbUrl;
-            ocrOk += 1;
-          } catch (ocrErr) {
-            const fallbackItem = makeFallbackTicket(file.name, ocrErr.message, true);
-            extracted.push(fallbackItem);
-            if (thumbUrl) newThumbs[fallbackItem.id] = thumbUrl;
-            ocrFallback += 1;
-          }
-        } else {
-          const manualItem = makeFallbackTicket(file.name, '', false);
-          extracted.push(manualItem);
-          if (thumbUrl) newThumbs[manualItem.id] = thumbUrl;
-          ocrFallback += 1;
-        }
+        const raw = await extractTicketWithGemini(compressed, geminiKey, file.name);
+        const { ticket } = await enrichTicketMetadata(raw, tmdbKey);
+        extracted.push(ticket);
+        if (thumbUrl) newThumbs[ticket.id] = thumbUrl;
       } catch (err) {
-        const fallbackItem = makeFallbackTicket(file.name, err.message, false);
-        extracted.push(fallbackItem);
-        ocrFallback += 1;
-        showToast(`${file.name}: ${err.message}`, 'err');
+        errors.push(`${file.name}: ${err?.message || 'Could not read ticket'}`);
       }
     }
 
-    if (extracted.length > 0) {
-      setReviewThumbs((prev) => ({ ...(isDemoMode ? {} : prev), ...newThumbs }));
-      setTickets((prev) => (isDemoMode ? extracted : [...extracted, ...prev]));
-      setIsDemoMode(false);
-      setActiveTab('review');
-      if (key && ocrFallback === 0) showToast(`Parsed ${ocrOk} ticket(s) with ${GEMINI_MODEL}!`);
-      else if (key) showToast(`Parsed ${ocrOk}, ${ocrFallback} fell back to manual review.`, 'err');
-      else showToast(`Added ${ocrFallback} screenshot(s). Add a Gemini key for auto-OCR or edit inline.`);
+    setUploadErrors(errors);
+
+    if (extracted.length === 0) {
+      setActiveTab('upload');
+      return;
     }
-    setUploading(false);
-    setOcrProgress({ current: 0, total: 0 });
+
+    setTickets((prev) => autoMergeDuplicates([...extracted, ...prev]));
+    setReviewThumbs((prev) => ({ ...prev, ...newThumbs }));
+    setSlideIdx(0);
+    setActiveTab('wrapped');
+    if (errors.length > 0) showToast(`${errors.length} screenshot(s) couldn't be read.`, 'err');
   };
 
   const handleMergeGroup = (group) => {
@@ -370,8 +326,7 @@ export default function App() {
       confidence: 1,
       status: 'confirmed',
     };
-    setTickets((prev) => (isDemoMode ? [item] : [item, ...prev]));
-    setIsDemoMode(false);
+    setTickets((prev) => [item, ...prev]);
     setManualOpen(false);
     setManualDraft((d) => ({ ...d, title: '', theater_name: '', total_paid: '', convenience_fee: '' }));
     showToast(`Added "${item.title}" to your 2026 reel.`);
@@ -388,24 +343,16 @@ export default function App() {
     }
   };
 
-  const handleLoadDemo = () => {
-    setTickets(DEMO_TICKETS);
-    setIsDemoMode(true);
-    setSlideIdx(0);
-    setActiveTab('wrapped');
-    showToast('Loaded 2026 Demo Slate (12 tickets, 1 duplicate pair ready).');
-  };
-
   const handleClearAll = () => {
     setTickets([]);
     setReviewThumbs({});
     setPreviewThumb(null);
     setEditingId(null);
     setEditDraft(null);
-    setIsDemoMode(false);
+    setUploadErrors([]);
     setSlideIdx(0);
     setActiveTab('upload');
-    showToast('Cleared slate. Upload screenshots to start fresh.');
+    showToast('Cleared. Upload screenshots to start fresh.');
   };
 
   const handleEnrichAll = async () => {
@@ -417,7 +364,7 @@ export default function App() {
       showToast(
         enrichedCount > 0
           ? `Fetched posters & metadata for ${enrichedCount} ticket(s)!`
-          : 'No additional posters found — add a TMDB key or upload custom posters.'
+          : 'No additional posters found — upload custom posters instead.'
       );
     } catch (err) {
       showToast(err.message || 'Metadata enrichment failed.', 'err');
@@ -451,7 +398,6 @@ export default function App() {
       }
       setTickets(importedTickets);
       if (parsed?.profile?.handle) setProfile(parsed.profile);
-      setIsDemoMode(false);
       showToast(`Restored ${importedTickets.length} tickets from backup!`);
     } catch (err) {
       showToast(err.message || 'Invalid backup JSON file.', 'err');
@@ -561,7 +507,6 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         ticketCount={activeTickets.length}
-        onLoadDemo={handleLoadDemo}
         soundOn={soundOn}
         onToggleSound={() => setSoundOn((s) => !s)}
       />
@@ -569,21 +514,15 @@ export default function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 sm:py-6">
         {activeTab === 'upload' && (
           <UploadTab
-            uploading={uploading}
-            ocrProgress={ocrProgress}
             onFiles={handleFiles}
-            onLoadDemo={handleLoadDemo}
             onOpenManual={() => { setManualOpen(true); setActiveTab('review'); }}
-            apiKey={apiKey}
-            envKey={envKey}
-            onChangeApiKey={handleChangeApiKey}
-            onTestKey={handleTestKey}
-            keyTestState={keyTestState}
-            tmdbKey={tmdbKey}
-            envTmdbKey={envTmdbKey}
-            onChangeTmdbKey={setTmdbKey}
+            errors={uploadErrors}
+            existingCount={activeTickets.length}
+            onViewWrapped={() => { setSlideIdx(0); setActiveTab('wrapped'); }}
           />
         )}
+
+        {activeTab === 'processing' && <ProcessingScreen progress={ocrProgress} />}
 
         {activeTab === 'review' && (
           <ReviewTab
@@ -623,7 +562,6 @@ export default function App() {
           <WrappedDeck
             stats={stats}
             activeTickets={activeTickets}
-            isDemoMode={isDemoMode}
             slideIdx={slideIdx}
             onGoSlide={goSlide}
             profile={profile}
@@ -639,7 +577,6 @@ export default function App() {
             onOpenShareSlide={openShareWithSlide}
             onOpenShareAll={() => setShareOpen(true)}
             onGoUpload={() => setActiveTab('upload')}
-            onLoadDemo={handleLoadDemo}
           />
         )}
       </main>

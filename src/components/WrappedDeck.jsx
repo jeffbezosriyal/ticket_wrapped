@@ -13,7 +13,6 @@ import StorySlideContent from './StorySlides.jsx';
 export default function WrappedDeck({
   stats,
   activeTickets,
-  isDemoMode,
   slideIdx,
   onGoSlide,
   profile,
@@ -29,7 +28,6 @@ export default function WrappedDeck({
   onOpenShareSlide,
   onOpenShareAll,
   onGoUpload,
-  onLoadDemo,
 }) {
   const touchStartXRef = useRef(null);
   const [ticketTorn, setTicketTorn] = useState(false);
@@ -53,17 +51,14 @@ export default function WrappedDeck({
         <Ticket className="w-12 h-12 mx-auto text-[#b8ff2c]" />
         <h2 className="font-display text-3xl">NO TICKETS YET</h2>
         <p className="font-mono-tech text-xs text-white/70">
-          Upload screenshots or load the 2026 demo slate to generate your Wrapped.
+          Upload your ticket screenshots to generate your Wrapped.
         </p>
-        <div className="flex justify-center gap-3 font-mono-tech text-xs font-bold">
-          <button onClick={onGoUpload} className="px-4 py-2 bg-white/10 border border-white/25">
-            Upload
-          </button>
+        <div className="flex justify-center font-mono-tech text-xs font-bold">
           <button
-            onClick={onLoadDemo}
+            onClick={onGoUpload}
             className="px-4 py-2 bg-[#b8ff2c] text-black border-2 border-black shadow-hard-black"
           >
-            Load Demo
+            Upload Tickets
           </button>
         </div>
       </div>
@@ -146,7 +141,6 @@ export default function WrappedDeck({
               pal={pal}
               stats={stats}
               activeTickets={activeTickets}
-              isDemoMode={isDemoMode}
               profile={profile}
               bufferMins={bufferMins}
               onToggleBuffer={onToggleBuffer}
