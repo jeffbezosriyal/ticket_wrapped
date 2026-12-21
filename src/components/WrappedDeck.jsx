@@ -45,7 +45,16 @@ export default function WrappedDeck({
   onExitFullScreen,
 }) {
   const touchStartRef = useRef(null);
+  const prevSlideRef = useRef(slideIdx);
+  const [slideDir, setSlideDir] = useState('next');
   const [dragY, setDragY] = useState(0);
+
+  useEffect(() => {
+    if (slideIdx !== prevSlideRef.current) {
+      setSlideDir(slideIdx > prevSlideRef.current ? 'next' : 'prev');
+      prevSlideRef.current = slideIdx;
+    }
+  }, [slideIdx]);
   const [ticketTorn, setTicketTorn] = useState(false);
   const [selectedMonthIdx, setSelectedMonthIdx] = useState(null);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
@@ -148,12 +157,16 @@ export default function WrappedDeck({
     <div
       className={
         isFullScreen
-          ? 'relative w-full h-[100dvh] sm:h-[92dvh] sm:max-h-[880px] sm:w-auto sm:aspect-[9/16] sm:rounded-[30px] overflow-hidden sm:border sm:border-white/20 shadow-[0_24px_80px_rgba(0,0,0,0.85)] select-none transition-transform duration-150'
+          ? 'relative w-full h-[100dvh] sm:h-[92dvh] sm:max-h-[880px] sm:w-auto sm:aspect-[9/16] sm:rounded-[30px] overflow-hidden sm:border sm:border-white/20 shadow-[0_24px_80px_rgba(0,0,0,0.85)] select-none'
           : 'relative w-full max-w-[360px] aspect-[9/16] rounded-[28px] overflow-hidden border border-white/20 shadow-[0_24px_70px_rgba(0,0,0,0.75)] select-none'
       }
       style={{
         backgroundColor: pal.bg,
         color: pal.fg,
+        transition:
+          dragY > 0
+            ? 'none'
+            : 'background-color 480ms cubic-bezier(0.22, 1, 0.36, 1), color 320ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
         transform: isFullScreen && dragY > 0 ? `translateY(${dragY}px) scale(${1 - dragY / 1400})` : undefined,
         opacity: isFullScreen && dragY > 0 ? Math.max(0.55, 1 - dragY / 320) : 1,
       }}
@@ -236,10 +249,10 @@ export default function WrappedDeck({
                   e.stopPropagation();
                   onExitFullScreen?.();
                 }}
-                className="h-10 px-3.5 rounded-full bg-black/75 backdrop-blur-md border border-white/30 text-white font-mono-tech text-[11px] font-bold flex items-center gap-1.5 shadow-lg"
+                className="h-9 px-3 rounded-full bg-black/70 backdrop-blur-md border border-white/25 text-white font-mono-tech text-[10px] font-bold flex items-center gap-1.5 shadow-md"
                 aria-label="Exit Full Screen"
               >
-                <X className="w-4 h-4 text-[#1ed760]" />
+                <X className="w-3.5 h-3.5 text-[#1ed760]" />
                 <span>Exit</span>
               </button>
             </div>
@@ -249,7 +262,10 @@ export default function WrappedDeck({
 
       {!isFullScreen && <StoryChromeOverlay mode={stageOverlay} handle={profile.handle} showGuides={false} />}
 
-      <div key={slideIdx} className="h-full w-full animate-slide-enter">
+      <div
+        key={slideIdx}
+        className={`h-full w-full ${slideDir === 'prev' ? 'animate-slide-prev' : 'animate-slide-next'}`}
+      >
         <StorySlideContent
           slideIdx={slideIdx}
           pal={pal}

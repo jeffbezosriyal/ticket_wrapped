@@ -159,19 +159,40 @@ body {
   animation: discoSpin 22s linear infinite;
 }
 
-@keyframes slideEnter {
-  from {
+@keyframes slideEnterNext {
+  0% {
     opacity: 0;
-    transform: translateY(16px) scale(0.97);
+    transform: translate3d(26px, 0, 0) scale(0.985);
+    filter: blur(2px);
   }
-  to {
+  100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
   }
 }
 
-.animate-slide-enter {
-  animation: slideEnter 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+@keyframes slideEnterPrev {
+  0% {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0) scale(0.985);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.animate-slide-next {
+  animation: slideEnterNext 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-slide-prev {
+  animation: slideEnterPrev 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 @keyframes modalPop {

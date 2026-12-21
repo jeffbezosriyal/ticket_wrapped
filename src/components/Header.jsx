@@ -28,7 +28,7 @@ export default function Header({ activeTab, onSelectTab, ticketCount, soundOn, o
           >
             <DiscoBallMark
               size={30}
-              className="shrink-0 drop-shadow-[0_0_10px_rgba(30,215,96,0.38)]"
+              className="shrink-0"
             />
             <div className="min-w-0 flex-1 overflow-hidden">
               <div className="flex items-center gap-1.5 min-w-0">

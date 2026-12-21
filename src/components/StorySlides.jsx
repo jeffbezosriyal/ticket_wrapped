@@ -63,11 +63,11 @@ function SlideShell({ slide, handle, isFullScreen = false, children, extraBg = '
         {slide.watermark}
       </div>
 
-      {/* Top safe spacer clearing full-screen controls or IG/Snap header */}
+      {/* Top safe spacer clearing full-screen controls (Exit / Playing / Share) uniformly */}
       <div
         className={
           isFullScreen
-            ? 'shrink-0 pt-[calc(env(safe-area-inset-top,0px)+4.6rem)] pointer-events-none relative z-10'
+            ? 'shrink-0 pt-[calc(env(safe-area-inset-top,0px)+5.5rem)] pointer-events-none relative z-10'
             : 'shrink-0 h-[11%] pointer-events-none relative z-10'
         }
         aria-hidden="true"
@@ -91,8 +91,8 @@ function SlideShell({ slide, handle, isFullScreen = false, children, extraBg = '
       <div
         className={
           isFullScreen
-            ? 'shrink-0 pb-[calc(env(safe-area-inset-bottom,0px)+4.4rem)] pointer-events-none relative z-10'
-            : 'shrink-0 h-[10.5%] pointer-events-none relative z-10'
+            ? 'shrink-0 pb-[calc(env(safe-area-inset-bottom,0px)+3.85rem)] pointer-events-none relative z-10'
+            : 'shrink-0 h-[9.5%] pointer-events-none relative z-10'
         }
         aria-hidden="true"
       />
@@ -230,56 +230,67 @@ export default function StorySlideContent({
         </SlideShell>
       );
 
-    // 02: MOVIE BANNERS WALL (BIGGER BANNERS, ZERO TEXT OVERLAP, NO FIRST/FINAL DATE CARDS)
+    // 02: MOVIE BANNERS WALL (SYMMETRIC GRID FOR 1–6 FILMS, ZERO ORPHAN HOLES, UNIFORM ALIGNMENT)
     case 1: {
       const visiblePosters = posters.slice(0, 6);
-      const extraCount = Math.max(0, posters.length - visiblePosters.length);
+      const count = visiblePosters.length;
+      const extraCount = Math.max(0, posters.length - count);
       const langCount = Object.keys(stats.langCounts).length;
+      const isOddMulti = count === 3 || count === 5;
       const gridClass =
-        visiblePosters.length === 1
-          ? 'grid-cols-1 max-w-[295px]'
-          : visiblePosters.length === 2
-          ? 'grid-cols-1 max-w-[280px]'
-          : 'grid-cols-2 max-w-full';
+        count <= 2 ? 'grid-cols-1 max-w-[290px]' : 'grid-cols-2 w-full';
+      const gridGap = count >= 5 ? 'gap-2' : 'gap-2.5';
       return (
         <SlideShell slide={pal} handle={handle} isFullScreen={isFullScreen} extraBg="wrapped-contours">
-          <div className="stagger-1 shrink-0">
-            <h2 className="font-display text-2xl sm:text-3xl leading-[0.88]">
+          <div className="stagger-1 shrink-0 text-center">
+            <h2 className="font-display text-2xl sm:text-3xl leading-[0.9] tracking-tight">
               YOUR <span className="text-[#c4f000] italic">2026 REEL</span>
             </h2>
-            <p className="font-mono-tech text-[8.5px] text-white/85 mt-0.5">
+            <p className="font-mono-tech text-[8.5px] text-white/80 mt-1">
               Tap any movie banner for its verified ticket stub
             </p>
           </div>
 
-          <div className={`grid ${gridClass} gap-2.5 w-full mx-auto my-auto min-h-0 stagger-2`}>
-            {visiblePosters.map((t) => (
-              <div
-                key={t.id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectPosterTicket(t);
-                }}
-                className="min-w-0"
-              >
-                <MoviePoster
-                  ticket={t}
-                  customSrc={getBannerSrc(t)}
-                  fallbackSrc={getCustomSrc(t)}
-                  variant={visiblePosters.length <= 2 ? 'banner' : 'card'}
-                  captionOutside
-                  showReleaseBadge={Boolean(t.date_check)}
-                  showCrown={stats.crownedEntry?.ticket?.id === t.id && stats.crownedEntry?.count >= 2}
-                />
-              </div>
-            ))}
+          <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden py-1 stagger-2">
+            <div className={`grid ${gridClass} ${gridGap} items-stretch mx-auto`}>
+              {visiblePosters.map((t, idx) => {
+                const isHeroSpan = isOddMulti && idx === 0;
+                const cardVariant =
+                  count <= 2 || isHeroSpan || count >= 5 ? 'banner' : 'card';
+                return (
+                  <div
+                    key={t.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectPosterTicket(t);
+                    }}
+                    className={`min-w-0 flex ${isHeroSpan ? 'col-span-2' : ''}`}
+                  >
+                    <MoviePoster
+                      ticket={t}
+                      customSrc={getBannerSrc(t)}
+                      fallbackSrc={getCustomSrc(t)}
+                      variant={cardVariant}
+                      captionOutside
+                      compact={count >= 5}
+                      showReleaseBadge={Boolean(t.date_check)}
+                      showCrown={stats.crownedEntry?.ticket?.id === t.id && stats.crownedEntry?.count >= 2}
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="space-y-1.5 shrink-0 stagger-3">
-            <div className="grid grid-cols-3 gap-1.5 font-mono-tech text-[8.5px] font-bold text-center">
-              <div className="rounded-full bg-black/55 py-1 border border-white/15">{stats.uniqueFilms} FILMS</div>
-              <div className="rounded-full bg-black/55 py-1 border border-white/15">{stats.N} SHOWS</div>
-              <div className="rounded-full bg-[#c4f000] text-black py-1 truncate px-1.5">
+          <div className="shrink-0 pt-1.5 pb-0.5 stagger-3">
+            <div className="grid grid-cols-3 gap-2 font-mono-tech text-[8.5px] font-bold">
+              <div className="h-7 px-2 rounded-full bg-black/55 border border-white/15 flex items-center justify-center whitespace-nowrap">
+                {stats.uniqueFilms} FILMS
+              </div>
+              <div className="h-7 px-2 rounded-full bg-black/55 border border-white/15 flex items-center justify-center whitespace-nowrap">
+                {stats.N} SHOWS
+              </div>
+              <div className="h-7 px-2 rounded-full bg-[#c4f000] text-black flex items-center justify-center truncate">
                 {extraCount > 0
                   ? `+${extraCount} MORE`
                   : langCount > 0
