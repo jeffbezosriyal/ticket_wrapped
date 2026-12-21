@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+/* ============================================================================
+ * TYPOGRAPHY & DESIGN TOKENS
+ * ============================================================================ */
+body {
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+  background-color: #09090b;
+  color: #fff8eb;
+}
+
+.font-display {
+  font-family: 'Archivo Black', 'Anton', Impact, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.shadow-hard-black {
+  box-shadow: 3px 3px 0px #000;
+}
+
+.shadow-hard-black-lg {
+  box-shadow: 6px 6px 0px #000;
+}
+
+/* ============================================================================
+ * FULL-BLEED EDITORIAL TEXTURES
+ * ============================================================================ */
+.sprocket-rail {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.55) 0px,
+    rgba(255, 255, 255, 0.55) 10px,
+    transparent 10px,
+    transparent 22px
+  );
+  background-size: 6px 22px;
+  background-position: center;
+  background-repeat: repeat-y;
+}
+
+.bg-halftone-dark {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+
+.bg-blueprint {
+  background-image:
+    linear-gradient(rgba(0, 245, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 245, 255, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.bg-hazard {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(0, 0, 0, 0.06),
+    rgba(0, 0, 0, 0.06) 10px,
+    transparent 10px,
+    transparent 20px
+  );
+}
+
+/* ============================================================================
+ * STORY SLIDE KEYFRAME ANIMATIONS
+ * ============================================================================ */
+@keyframes slideEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-slide-enter {
+  animation: slideEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes staggerUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stagger-1 {
+  animation: staggerUp 0.35s ease 0.04s both;
+}
+
+.stagger-2 {
+  animation: staggerUp 0.38s ease 0.1s both;
+}
+
+.stagger-3 {
+  animation: staggerUp 0.42s ease 0.16s both;
+}
+
+@keyframes tearLeft {
+  to {
+    transform: translate(-24px, -10px) rotate(-14deg);
+    opacity: 0.25;
+  }
+}
+
+@keyframes tearRight {
+  to {
+    transform: translate(32px, 14px) rotate(20deg);
+    opacity: 0.15;
+  }
+}
+
+.animate-tear-left {
+  animation: tearLeft 0.5s ease-in forwards;
+}
+
+.animate-tear-right {
+  animation: tearRight 0.5s ease-in forwards;
+}
+
+@keyframes stampSlam {
+  0% {
+    opacity: 0;
+    transform: scale(1.6) rotate(var(--stamp-rot, 0deg));
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.94) rotate(var(--stamp-rot, 0deg));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(var(--stamp-rot, 0deg));
+  }
+}
+
+.animate-stamp {
+  animation: stampSlam 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+@keyframes pulseSeat {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.75);
+  }
+  50% {
+    box-shadow: 0 0 10px 3px rgba(251, 191, 36, 0.85);
+  }
+}
+
+.animate-pulse-seat {
+  animation: pulseSeat 1.5s ease-in-out infinite;
+}
+
+@keyframes confettiFall {
+  0% {
+    transform: translateY(-10px) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(620px) rotate(540deg);
+    opacity: 0;
+  }
+}
