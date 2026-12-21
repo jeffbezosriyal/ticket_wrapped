@@ -1,6 +1,6 @@
 /**
  * Central configuration, localStorage keys, safe-zone dimensions,
- * Wrapped slide themes, format scoring rules, and viewer archetype definitions.
+ * Spotify Wrapped–inspired slide palettes, format scoring rules, and viewer archetype definitions.
  */
 
 // Persistent browser storage keys
@@ -13,9 +13,7 @@ export const TMDB_KEY_STORAGE = 'ticketwrapped_2026_tmdb_key';
 // Active Gemini multimodal model used for ticket screenshot extraction
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
-// 9:16 canvas dimensions tuned for Instagram Stories & Snapchat safe zones:
-// Top 295px (~15.4%) clears profile avatar, handle, timestamp & progress bars.
-// Bottom 270px (~14.1%) clears reply/chat bars, action icons & home indicator.
+// 9:16 canvas dimensions tuned for Instagram Stories & Snapchat safe zones
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1920;
 export const SAFE_TOP = 295;
@@ -28,29 +26,29 @@ export const DEFAULT_PROFILE = {
   hotTake: 'Best seat in the house is non-negotiable.',
 };
 
-// 12 color-blocked Story Deck slides
+// 12 Spotify Wrapped–inspired color-blocked Story Deck slides
 export const SLIDE_META = [
-  { id: 0, num: '01', short: 'Open', bg: '#09090b', fg: '#fff8eb', accent: '#b8ff2c', watermark: '2026' },
-  { id: 1, num: '02', short: 'Wall', bg: '#1028ff', fg: '#fff8eb', accent: '#b8ff2c', watermark: 'REEL' },
-  { id: 2, num: '03', short: 'Hours', bg: '#121214', fg: '#fff8eb', accent: '#b8ff2c', watermark: 'DARK' },
-  { id: 3, num: '04', short: 'Receipt', bg: '#fbbf24', fg: '#09090b', accent: '#ff5500', watermark: 'PAID' },
-  { id: 4, num: '05', short: 'Format', bg: '#0b192c', fg: '#fff8eb', accent: '#00f5ff', watermark: 'IMAX' },
-  { id: 5, num: '06', short: 'Age', bg: '#ff4d9d', fg: '#09090b', accent: '#ffd166', watermark: 'FDFS' },
-  { id: 6, num: '07', short: 'Seats', bg: '#0d3b2e', fg: '#fff8eb', accent: '#b8ff2c', watermark: 'SEAT' },
-  { id: 7, num: '08', short: 'Time', bg: '#1e1b4b', fg: '#fff8eb', accent: '#ff8a00', watermark: 'TIME' },
-  { id: 8, num: '09', short: 'Taste', bg: '#5b21b6', fg: '#fff8eb', accent: '#b8ff2c', watermark: 'MOOD' },
-  { id: 9, num: '10', short: 'Badges', bg: '#18181b', fg: '#fff8eb', accent: '#ffbe0b', watermark: 'FLEX' },
-  { id: 10, num: '11', short: 'Reveal', bg: '#09090b', fg: '#fff8eb', accent: '#ff4d9d', watermark: 'TYPE' },
-  { id: 11, num: '12', short: 'Share', bg: '#09090b', fg: '#fff8eb', accent: '#b8ff2c', watermark: 'WRAP' },
+  { id: 0, num: '01', short: 'Open', bg: '#09090b', fg: '#f8f8f6', accent: '#1ed760', blob1: '#1ed760', blob2: '#ff2e93', watermark: '2026' },
+  { id: 1, num: '02', short: 'Films', bg: '#1e40ff', fg: '#f8f8f6', accent: '#c4f000', blob1: '#ff2e93', blob2: '#00f0ff', watermark: 'REEL' },
+  { id: 2, num: '03', short: 'Hours', bg: '#121216', fg: '#f8f8f6', accent: '#1ed760', blob1: '#1ed760', blob2: '#8338ec', watermark: 'DARK' },
+  { id: 3, num: '04', short: 'Receipt', bg: '#ffd60a', fg: '#09090b', accent: '#ff5714', blob1: '#ff5714', blob2: '#ff2e93', watermark: 'PAID' },
+  { id: 4, num: '05', short: 'Format', bg: '#09152b', fg: '#f8f8f6', accent: '#00f0ff', blob1: '#00f0ff', blob2: '#1e40ff', watermark: 'IMAX' },
+  { id: 5, num: '06', short: 'Dates', bg: '#ff2e93', fg: '#09090b', accent: '#ffd60a', blob1: '#ffd60a', blob2: '#8338ec', watermark: 'FDFS' },
+  { id: 6, num: '07', short: 'Seats', bg: '#063b27', fg: '#f8f8f6', accent: '#1ed760', blob1: '#1ed760', blob2: '#00f0ff', watermark: 'SEAT' },
+  { id: 7, num: '08', short: 'Time', bg: '#240046', fg: '#f8f8f6', accent: '#ff5714', blob1: '#ff5714', blob2: '#ff2e93', watermark: 'TIME' },
+  { id: 8, num: '09', short: 'Taste', bg: '#6c2bd9', fg: '#f8f8f6', accent: '#c4f000', blob1: '#c4f000', blob2: '#ff2e93', watermark: 'AURA' },
+  { id: 9, num: '10', short: 'Badges', bg: '#141418', fg: '#f8f8f6', accent: '#ffd60a', blob1: '#ffd60a', blob2: '#ff2e93', watermark: 'FLEX' },
+  { id: 10, num: '11', short: 'Reveal', bg: '#09090b', fg: '#f8f8f6', accent: '#ff2e93', blob1: '#1ed760', blob2: '#ff2e93', watermark: 'TYPE' },
+  { id: 11, num: '12', short: 'Share', bg: '#0a0a0e', fg: '#f8f8f6', accent: '#1ed760', blob1: '#1ed760', blob2: '#8338ec', watermark: 'WRAP' },
 ];
 
 // Exportable PNG poster themes inside Share Studio
 export const SHARE_THEMES = {
-  acid: { id: 'acid', name: 'Bold Acid', bg: '#b8ff2c', fg: '#09090b', accent: '#ff4d9d', card: '#fff8eb', cardFg: '#09090b' },
-  obsidian: { id: 'obsidian', name: 'Obsidian Neon', bg: '#09090b', fg: '#fff8eb', accent: '#b8ff2c', card: '#18181b', cardFg: '#fff8eb' },
-  thermal: { id: 'thermal', name: 'Thermal Receipt', bg: '#18181b', fg: '#fff8eb', accent: '#ff5500', card: '#fff8eb', cardFg: '#09090b' },
-  cobalt: { id: 'cobalt', name: 'Cobalt IMAX', bg: '#1028ff', fg: '#fff8eb', accent: '#b8ff2c', card: '#09090b', cardFg: '#fff8eb' },
-  sunset: { id: 'sunset', name: 'Matinee Pop', bg: '#ff4d9d', fg: '#09090b', accent: '#ffd166', card: '#fff8eb', cardFg: '#09090b' },
+  acid: { id: 'acid', name: 'Spotify Green', bg: '#1ed760', fg: '#09090b', accent: '#ff2e93', card: '#f8f8f6', cardFg: '#09090b' },
+  obsidian: { id: 'obsidian', name: 'Obsidian Neon', bg: '#09090b', fg: '#f8f8f6', accent: '#1ed760', card: '#18181b', cardFg: '#f8f8f6' },
+  thermal: { id: 'thermal', name: 'Thermal Receipt', bg: '#18181b', fg: '#f8f8f6', accent: '#ff5714', card: '#f8f8f6', cardFg: '#09090b' },
+  cobalt: { id: 'cobalt', name: 'Cobalt IMAX', bg: '#1e40ff', fg: '#f8f8f6', accent: '#c4f000', card: '#09090b', cardFg: '#f8f8f6' },
+  sunset: { id: 'sunset', name: 'Wrapped Pink', bg: '#ff2e93', fg: '#09090b', accent: '#ffd60a', card: '#f8f8f6', cardFg: '#09090b' },
 };
 
 // Format-tier priority rules for calculating the Format Hunter Index (FHI)
@@ -60,16 +58,16 @@ export const FORMAT_RULES = [
   { tier: 'Enhanced Audio/Laser', weight: 0.5, regex: /(atmos|laser|dts:?x|4k|barco|dolby\s*7\.1)/i },
 ];
 
-// Deterministic palettes for generated SVG/Canvas movie posters
+// Deterministic palettes for fallback movie posters
 export const POSTER_PALETTES = [
-  { bg1: '#0f172a', bg2: '#312e81', accent: '#38bdf8', text: '#f8fafc', shape: '#f43f5e' },
-  { bg1: '#1c1917', bg2: '#7c2d12', accent: '#fbbf24', text: '#fffbeb', shape: '#f97316' },
-  { bg1: '#052e16', bg2: '#065f46', accent: '#a3e635', text: '#ecfccb', shape: '#22c55e' },
-  { bg1: '#3b0764', bg2: '#831843', accent: '#f472b6', text: '#fdf2f8', shape: '#c084fc' },
-  { bg1: '#18181b', bg2: '#3f3f46', accent: '#b8ff2c', text: '#fafafa', shape: '#ff5500' },
-  { bg1: '#172554', bg2: '#1d4ed8', accent: '#fde047', text: '#eff6ff', shape: '#60a5fa' },
-  { bg1: '#450a0a', bg2: '#991b1b', accent: '#fca5a5', text: '#fef2f2', shape: '#fb923c' },
-  { bg1: '#042f2e', bg2: '#115e59', accent: '#2dd4bf', text: '#f0fdfa', shape: '#facc15' },
+  { bg1: '#0f172a', bg2: '#312e81', accent: '#00f0ff', text: '#f8fafc', shape: '#ff2e93' },
+  { bg1: '#1c1917', bg2: '#7c2d12', accent: '#ffd60a', text: '#fffbeb', shape: '#ff5714' },
+  { bg1: '#052e16', bg2: '#065f46', accent: '#1ed760', text: '#ecfccb', shape: '#c4f000' },
+  { bg1: '#3b0764', bg2: '#831843', accent: '#ff2e93', text: '#fdf2f8', shape: '#c084fc' },
+  { bg1: '#18181b', bg2: '#3f3f46', accent: '#c4f000', text: '#fafafa', shape: '#ff5714' },
+  { bg1: '#172554', bg2: '#1e40ff', accent: '#ffd60a', text: '#eff6ff', shape: '#00f0ff' },
+  { bg1: '#450a0a', bg2: '#991b1b', accent: '#fca5a5', text: '#fef2f2', shape: '#ff5714' },
+  { bg1: '#042f2e', bg2: '#115e59', accent: '#1ed760', text: '#f0fdfa', shape: '#ffd60a' },
 ];
 
 // 8 viewer archetypes + low-data guardrail (< 3 screenings)
@@ -82,7 +80,7 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Refuses a hangout if it is not Laser or IMAX.',
     idealSeat: 'Dead Center, 65% Back',
     popcorn: 'Salted Tub (Zero crinkling)',
-    accent: '#00f5ff',
+    accent: '#00f0ff',
   },
   fdfs_prophet: {
     id: 'fdfs_prophet',
@@ -92,7 +90,7 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Mutters "I saw it before the memes" weekly.',
     idealSeat: 'Middle Center, Opening Row',
     popcorn: 'No food—strictly locked in',
-    accent: '#ffd166',
+    accent: '#ffd60a',
   },
   midnight_projectionist: {
     id: 'midnight_projectionist',
@@ -102,7 +100,7 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Leaves the mall parking lot after 1:30 AM.',
     idealSeat: 'Aisle Prime, Quick Exit',
     popcorn: 'Espresso + Nachos',
-    accent: '#b8ff2c',
+    accent: '#1ed760',
   },
   velvet_recliner: {
     id: 'velvet_recliner',
@@ -112,7 +110,7 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Convinced convenience fees are a lifestyle tax.',
     idealSeat: 'Motorized VIP Lounger',
     popcorn: 'Gourmet Caramel + Cold Brew',
-    accent: '#ff4d9d',
+    accent: '#ff2e93',
   },
   festival_nomad: {
     id: 'festival_nomad',
@@ -132,7 +130,7 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Already bought tickets for next month.',
     idealSeat: 'Your Saved Row, Every Time',
     popcorn: 'Large Combo (Habitual)',
-    accent: '#ff8a00',
+    accent: '#ff5714',
   },
   matinee_tactician: {
     id: 'matinee_tactician',
@@ -142,7 +140,7 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Allergic to Friday night traffic and queues.',
     idealSeat: 'Row G Center, Empty Buffers',
     popcorn: 'Smuggled confidence + small tub',
-    accent: '#4ade80',
+    accent: '#1ed760',
   },
   selective_sniper: {
     id: 'selective_sniper',
@@ -152,7 +150,7 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Skips 90% of trailers, nails the 10% masterpiece.',
     idealSeat: 'Center Balcony, Zero Distractions',
     popcorn: 'Classic Butter Upgrade',
-    accent: '#f43f5e',
+    accent: '#ff2e93',
   },
   trailer_watcher: {
     id: 'trailer_watcher',
@@ -162,6 +160,6 @@ export const ARCHETYPE_DEFS = {
     toxicTrait: 'Upload 3+ tickets to unlock your true persona!',
     idealSeat: 'Wherever the next ticket drops',
     popcorn: 'Starter Size',
-    accent: '#b8ff2c',
+    accent: '#1ed760',
   },
 };

@@ -1,10 +1,60 @@
 import { GEMINI_MODEL } from '../data/constants.js';
-import { toNullableNum } from '../utils/formatters.js';
+import {
+  parseMoneyField,
+  normalizeISODate,
+  normalizeTime24,
+  classifyReleaseDelta,
+} from '../utils/formatters.js';
 
 /**
- * Client-side screenshot compressor, API key validator, fallback ticket builder,
- * and Gemini Vision structured JSON ticket extractor.
+ * Multi-format image processor (PNG, JPG, WebP, HEIC/HEIF, AVIF, GIF, BMP, TIFF, SVG),
+ * API key validator, and strict zero-assumption Gemini Vision -> validated JSON extractor.
  */
+
+export const SUPPORTED_IMAGE_EXTENSIONS =
+  /\.(png|jpe?g|jfif|webp|gif|bmp|avif|svg|tiff?|heic|heif)$/i;
+
+export const SUPPORTED_IMAGE_ACCEPT =
+  'image/*,.png,.jpg,.jpeg,.jfif,.webp,.gif,.bmp,.avif,.svg,.tif,.tiff,.heic,.heif';
+
+const EXT_TO_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  heic: 'image/heic',
+  heif: 'image/heif',
+};
+
+export function inferImageMimeType(file) {
+  const rawType = String(file?.type || '').toLowerCase().trim();
+  if (rawType.startsWith('image/') && rawType !== 'image/jpg') return rawType;
+  if (rawType === 'image/jpg') return 'image/jpeg';
+  const ext = String(file?.name || '').split('.').pop()?.toLowerCase() || '';
+  return EXT_TO_MIME[ext] || 'image/jpeg';
+}
+
+export function isSupportedImageFile(file) {
+  if (!file) return false;
+  const type = String(file.type || '').toLowerCase();
+  if (type.startsWith('image/')) return true;
+  return SUPPORTED_IMAGE_EXTENSIONS.test(String(file.name || ''));
+}
+
+export function parseDataUrl(dataUrl) {
+  const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) {
+    return { mimeType: 'image/jpeg', base64: String(dataUrl || '').split(',')[1] || '' };
+  }
+  return { mimeType: match[1] || 'image/jpeg', base64: match[2] || '' };
+}
 
 export function cleanApiKey(raw) {
   return String(raw || '').trim().replace(/^["']|["']$/g, '');
@@ -18,36 +68,84 @@ export function getEnvGeminiKey() {
   }
 }
 
-export function compressImageToDataUrl(file, maxDim = 1280, quality = 0.82) {
+function readFileAsDataUrlWithMime(file, mimeType) {
   return new Promise((resolve, reject) => {
-    const isHeic = /\.(heic|heif)$/i.test(file?.name || '') || /heic|heif/i.test(file?.type || '');
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onerror = () => reject(new Error('Could not read image file.'));
     reader.onload = () => {
-      const img = new Image();
-      img.onerror = () =>
-        reject(
-          new Error(
-            isHeic
-              ? 'HEIC screenshot not supported in this browser — export as JPG or PNG and retry.'
-              : 'Invalid or unreadable image format.'
-          )
-        );
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(c.toDataURL('image/jpeg', quality));
-      };
-      img.src = reader.result;
+      const raw = String(reader.result || '');
+      const base64 = raw.split(',')[1];
+      if (!base64) {
+        reject(new Error('Image file appears empty.'));
+        return;
+      }
+      resolve(`data:${mimeType};base64,${base64}`);
     };
     reader.readAsDataURL(file);
   });
+}
+
+function renderSourceToJpegDataUrl(source, width, height, maxDim, quality) {
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(source, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', quality);
+}
+
+/**
+ * Compresses any browser-decodable image (PNG, JPG, WebP, AVIF, GIF, BMP, SVG, native HEIC)
+ * to a crisp JPEG while preserving EXIF orientation. If the browser cannot decode HEIC/HEIF/TIFF
+ * locally, cleanly falls back to sending the original binary data URL with its exact MIME type
+ * so Gemini Vision can read it directly.
+ */
+export async function compressImageToDataUrl(file, maxDim = 1440, quality = 0.86) {
+  const mimeType = inferImageMimeType(file);
+
+  // Fast path: createImageBitmap handles EXIF rotation & modern formats (WebP, AVIF, etc.)
+  if (typeof createImageBitmap === 'function' && mimeType !== 'image/svg+xml') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        return renderSourceToJpegDataUrl(bitmap, bitmap.width, bitmap.height, maxDim, quality);
+      } finally {
+        bitmap.close?.();
+      }
+    } catch {
+      // Fall through to HTML Image or raw passthrough
+    }
+  }
+
+  const rawDataUrl = await readFileAsDataUrlWithMime(file, mimeType);
+
+  // Try HTML Image decode (supports SVG, GIF, BMP, and Safari HEIC)
+  try {
+    const jpegUrl = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('decode_failed'));
+      img.onload = () => {
+        if (!img.width || !img.height) {
+          reject(new Error('empty_dimensions'));
+          return;
+        }
+        resolve(renderSourceToJpegDataUrl(img, img.width, img.height, maxDim, quality));
+      };
+      img.src = rawDataUrl;
+    });
+    return jpegUrl;
+  } catch {
+    // Gemini Vision natively accepts image/heic, image/heif, image/webp, image/png, image/jpeg
+    if (/^image\/(heic|heif|webp|png|jpeg|gif|tiff|bmp)$/i.test(mimeType)) {
+      return rawDataUrl;
+    }
+    throw new Error(`Unsupported or corrupted image format (${file?.name || mimeType}).`);
+  }
 }
 
 export async function testGeminiApiKey(apiKey) {
@@ -83,23 +181,23 @@ export function makeFallbackTicket(fileName, reason = '', usedKey = false) {
         .replace(/\.[^.]+$/, '')
         .replace(/[_-]+/g, ' ')
         .slice(0, 32) || 'Uploaded Ticket',
-    language: 'English',
-    format_tags: ['2D'],
-    theater_name: 'Edit Cinema Name',
+    language: '',
+    format_tags: [],
+    theater_name: '',
     screen_label: '',
-    show_date: new Date().toISOString().slice(0, 10),
-    show_time: '20:00',
+    show_date: '',
+    show_time: '',
     seat_ids: [],
-    seat_count: 1,
-    seat_tier: 'Standard',
+    seat_count: null,
+    seat_tier: '',
     base_price: null,
     convenience_fee: null,
     tax: null,
     fnb_total: null,
     total_paid: null,
-    currency: '₹',
-    runtime_mins: 140,
-    genres: ['Drama'],
+    currency: '',
+    runtime_mins: null,
+    genres: [],
     release_date: '',
     source_app: usedKey ? 'OCR Fallback' : 'Manual Upload',
     confidence: usedKey ? 0.2 : 0.5,
@@ -108,10 +206,128 @@ export function makeFallbackTicket(fileName, reason = '', usedKey = false) {
   };
 }
 
-export async function extractTicketWithGemini(dataUrl, apiKey, fileName) {
-  const key = cleanApiKey(apiKey);
-  const base64 = dataUrl.split(',')[1];
-  const prompt = `Extract movie ticket data from this screenshot into STRICT JSON only (no markdown fences).
+export function extractTextFromParts(parts) {
+  if (!Array.isArray(parts) || parts.length === 0) return '{}';
+  const nonThought = parts.filter((p) => !p?.thought && typeof p?.text === 'string' && p.text.trim());
+  if (nonThought.length > 0) return nonThought.map((p) => p.text).join('\n');
+  const anyText = parts.filter((p) => typeof p?.text === 'string' && p.text.trim());
+  return anyText.length > 0 ? anyText.map((p) => p.text).join('\n') : '{}';
+}
+
+/**
+ * Pure, testable post-OCR validator & reconciler enforcing ZERO fabricated or assumed values.
+ * If a field is not visibly present on the ticket, it stays null / "" / [].
+ */
+export function validateAndNormalizeTicket(parsed = {}, fileName = 'Ticket') {
+  const seatIds = Array.isArray(parsed.seat_ids)
+    ? Array.from(new Set(parsed.seat_ids.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)))
+    : [];
+  const parsedSeatCount = Number(parsed.seat_count);
+  const hasParsedSeatCount =
+    parsed.seat_count !== null &&
+    parsed.seat_count !== undefined &&
+    parsed.seat_count !== '' &&
+    Number.isFinite(parsedSeatCount) &&
+    parsedSeatCount > 0;
+  const seatCount =
+    seatIds.length > 0
+      ? Math.max(seatIds.length, hasParsedSeatCount ? Math.round(parsedSeatCount) : 0)
+      : hasParsedSeatCount
+      ? Math.round(parsedSeatCount)
+      : null;
+
+  const runtimeRaw = Number(parsed.runtime_mins);
+  const runtimeMins =
+    parsed.runtime_mins !== null &&
+    parsed.runtime_mins !== undefined &&
+    parsed.runtime_mins !== '' &&
+    Number.isFinite(runtimeRaw) &&
+    runtimeRaw >= 40 &&
+    runtimeRaw <= 400
+      ? Math.round(runtimeRaw)
+      : null;
+
+  const showDateRaw = String(parsed.show_date_raw || '').trim();
+  const showDate = normalizeISODate(parsed.show_date) || normalizeISODate(showDateRaw);
+  const showTime = normalizeTime24(parsed.show_time);
+  const releaseDate = normalizeISODate(parsed.release_date);
+
+  const formatTags = Array.isArray(parsed.format_tags)
+    ? Array.from(new Set(parsed.format_tags.map((f) => String(f || '').trim()).filter(Boolean)))
+    : [];
+  const genres = Array.isArray(parsed.genres)
+    ? Array.from(new Set(parsed.genres.map((g) => String(g || '').trim()).filter(Boolean)))
+    : [];
+
+  const basePrice = parseMoneyField(parsed.base_price);
+  const convenienceFee = parseMoneyField(parsed.convenience_fee);
+  const tax = parseMoneyField(parsed.tax);
+  const fnbTotal = parseMoneyField(parsed.fnb_total);
+  const totalPaid = parseMoneyField(parsed.total_paid);
+  const hasAnyMoney = [basePrice, convenienceFee, tax, fnbTotal, totalPaid].some((v) => v !== null);
+  const rawCurrency = String(parsed.currency || '').trim();
+  const currency = rawCurrency || (hasAnyMoney ? '₹' : '');
+
+  const rawSeatTier = String(parsed.seat_tier || '').trim();
+  const seatTier = ['Standard', 'Prime', 'Recliner', 'VIP'].includes(rawSeatTier) ? rawSeatTier : '';
+
+  const integrityWarnings = [];
+  if (!showDate) integrityWarnings.push('Show date not printed on ticket');
+  const dateCheck = classifyReleaseDelta(showDate, releaseDate);
+  if (dateCheck?.isError) {
+    integrityWarnings.push(dateCheck.label);
+  }
+
+  return {
+    id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: String(parsed.title || '').trim() || String(fileName).replace(/\.[^.]+$/, ''),
+    language: String(parsed.language || '').trim(),
+    format_tags: formatTags,
+    theater_name: String(parsed.theater_name || '').trim(),
+    screen_label: String(parsed.screen_label || '').trim(),
+    show_date: showDate,
+    show_date_raw: showDateRaw,
+    show_time: showTime,
+    seat_ids: seatIds,
+    seat_count: seatCount,
+    seat_tier: seatTier,
+    base_price: basePrice,
+    convenience_fee: convenienceFee,
+    tax,
+    fnb_total: fnbTotal,
+    total_paid: totalPaid,
+    currency,
+    runtime_mins: runtimeMins,
+    genres,
+    release_date: releaseDate,
+    date_check: dateCheck,
+    integrity_warnings: integrityWarnings,
+    source_app: String(parsed.source_app || '').trim(),
+    confidence: Number.isFinite(Number(parsed.confidence)) ? Math.min(1, Math.max(0, Number(parsed.confidence))) : 0.85,
+    status: showDate && !dateCheck?.isError ? 'confirmed' : 'needs_review',
+    ocr_error: '',
+  };
+}
+
+export const STRICT_TICKET_PROMPT = `Extract movie ticket data from this image into STRICT JSON only (no markdown fences).
+CRITICAL ZERO-ASSUMPTION RULES:
+- Read ONLY what is visibly printed on the ticket image. NEVER assume, guess, infer, or fabricate ANY field.
+- If a field is NOT clearly visible on the image, return "" for strings, null for numbers, and [] for arrays.
+- "title": clean movie title printed on the ticket without censor tags like (UA), (A), (U/A 16+). Return "" if unreadable.
+- "language": ONLY if printed on the ticket (e.g., "Tamil", "English", "Hindi"), else "".
+- "format_tags": ONLY formats visibly printed on the ticket (e.g., ["IMAX 2D"], ["Dolby Atmos"], ["2D"], ["3D"], ["4DX"]). NEVER default to ["2D"] if not printed; return [].
+- "show_date_raw": exact show date text printed next to the movie showtime (e.g. "Fri, 14 Aug, 2026" or "Fri, 14 Aug"). CRITICAL: Read ONLY the ACTUAL SHOW DATE when the user went to the cinema — IGNORE "Booked on", booking/order/invoice timestamps, phone status bar dates, or WhatsApp timestamps. Return "" if not visible.
+- "show_date": convert the ACTUAL SHOW DATE to "YYYY-MM-DD" ONLY when a year (4-digit or 2-digit like '26) is visibly printed on the ticket (Indian numeric dates are DD/MM/YYYY). If ONLY day and month are printed with NO year (e.g. "Fri, 14 Aug"), return "" for "show_date" and put the exact text in "show_date_raw" — NEVER guess a year or default to today's date.
+- "show_time": exact showtime printed on the ticket converted to 24-hour "HH:MM". Return "" if not visible.
+- "seat_ids": exact seat codes printed (e.g., ["J12", "J13"]), else [].
+- "seat_count": integer count ONLY if printed or directly countable from seat_ids, else null (NEVER default to 1).
+- "seat_tier": "Standard" | "Prime" | "Recliner" | "VIP" ONLY if visibly indicated, else "".
+- Price fields ("base_price", "convenience_fee", "tax", "fnb_total", "total_paid"): plain numbers (no currency symbols) ONLY if visibly printed, else null (never 0 unless explicitly printed as 0).
+- "currency": currency symbol visibly printed (e.g., "₹", "$", "£", "€"), else "".
+- "runtime_mins": ONLY if visibly printed on the ticket, else null (do NOT guess from memory).
+- "release_date": "" (leave empty; verified separately via TMDB).
+- "genres": [] (leave empty unless explicitly printed on the ticket).
+
 Schema:
 {
   "title": string,
@@ -119,31 +335,35 @@ Schema:
   "format_tags": string[],
   "theater_name": string,
   "screen_label": string,
+  "show_date_raw": string,
   "show_date": "YYYY-MM-DD" or "",
   "show_time": "HH:MM" (24h) or "",
   "seat_ids": string[],
-  "seat_count": number,
-  "seat_tier": "Standard" | "Prime" | "Recliner" | "VIP",
+  "seat_count": number | null,
+  "seat_tier": "Standard" | "Prime" | "Recliner" | "VIP" | "",
   "base_price": number | null,
   "convenience_fee": number | null,
   "tax": number | null,
   "fnb_total": number | null,
   "total_paid": number | null,
-  "currency": "₹" | "$" | string,
-  "runtime_mins": number (estimate if known, else 140),
+  "currency": string,
+  "runtime_mins": number | null,
   "genres": string[],
-  "release_date": "YYYY-MM-DD" or "",
+  "release_date": "",
   "source_app": string,
   "confidence": number (0 to 1)
-}
-If any price/fee/tax field is cropped or not visible, return null (never 0 unless explicitly 0).`;
+}`;
+
+export async function extractTicketWithGemini(dataUrl, apiKey, fileName) {
+  const key = cleanApiKey(apiKey);
+  const { mimeType, base64 } = parseDataUrl(dataUrl);
 
   const requestBody = {
     contents: [
       {
         parts: [
-          { text: prompt },
-          { inline_data: { mime_type: 'image/jpeg', data: base64 } },
+          { text: STRICT_TICKET_PROMPT },
+          { inline_data: { mime_type: mimeType, data: base64 } },
         ],
       },
     ],
@@ -152,39 +372,54 @@ If any price/fee/tax field is cropped or not visible, return null (never 0 unles
     },
   };
 
-  let res;
-  if (key) {
-    const callModel = (modelName) =>
-      fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': key,
-        },
-        body: JSON.stringify(requestBody),
-      });
+  const runRequest = async () => {
+    if (key) {
+      const callModel = (modelName) =>
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key,
+          },
+          body: JSON.stringify(requestBody),
+        });
 
-    res = await callModel(GEMINI_MODEL);
-    if (res.status === 404) {
-      res = await callModel('gemini-2.5-flash');
+      let r = await callModel(GEMINI_MODEL);
+      if (r.status === 404) {
+        r = await callModel('gemini-2.5-flash');
+      }
+      return r;
     }
-  } else {
-    res = await fetch('/api/extract', {
+
+    return fetch('/api/extract', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ imageBase64: base64, mimeType: 'image/jpeg' }),
+      body: JSON.stringify({ imageBase64: base64, mimeType }),
     });
+  };
+
+  let res = await runRequest();
+  if (res.status === 429 || res.status === 503) {
+    await new Promise((r) => setTimeout(r, 1500));
+    res = await runRequest();
   }
 
   if (!res.ok) {
     let errMsg = `Vision API returned ${res.status}`;
+    let hasJsonError = false;
     try {
       const errBody = await res.json();
-      if (errBody?.error?.message) errMsg = errBody.error.message;
+      if (errBody?.error?.message) {
+        errMsg = errBody.error.message;
+        hasJsonError = true;
+      }
     } catch {
       // Ignore non-JSON error body
     }
-    if (res.status === 401) {
+    if (res.status === 404 && !key && !hasJsonError) {
+      errMsg =
+        '404 on /api/extract — restart the dev server after updating vite.config.js, or deploy with Cloudflare Pages Functions.';
+    } else if (res.status === 401) {
       errMsg = `${errMsg} (Wait ~60s if you just created this AI Studio key.)`;
     } else if (res.status === 403) {
       errMsg = `${errMsg} (Check key restrictions or project verification in AI Studio.)`;
@@ -195,7 +430,7 @@ If any price/fee/tax field is cropped or not visible, return null (never 0 unles
   }
 
   const json = await res.json();
-  const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+  const text = extractTextFromParts(json?.candidates?.[0]?.content?.parts);
   const cleaned = text.replace(/```json|```/gi, '').trim();
   let parsed = {};
   try {
@@ -206,30 +441,5 @@ If any price/fee/tax field is cropped or not visible, return null (never 0 unles
     parsed = JSON.parse(match[0]);
   }
 
-  return {
-    id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    title: parsed.title || fileName.replace(/\.[^.]+$/, ''),
-    language: parsed.language || 'English',
-    format_tags: Array.isArray(parsed.format_tags) && parsed.format_tags.length ? parsed.format_tags : ['2D'],
-    theater_name: parsed.theater_name || 'Unknown Cinema',
-    screen_label: parsed.screen_label || '',
-    show_date: parsed.show_date || new Date().toISOString().slice(0, 10),
-    show_time: parsed.show_time || '19:00',
-    seat_ids: Array.isArray(parsed.seat_ids) ? parsed.seat_ids : [],
-    seat_count: Number(parsed.seat_count) || (Array.isArray(parsed.seat_ids) && parsed.seat_ids.length) || 1,
-    seat_tier: ['Standard', 'Prime', 'Recliner', 'VIP'].includes(parsed.seat_tier) ? parsed.seat_tier : 'Standard',
-    base_price: toNullableNum(parsed.base_price),
-    convenience_fee: toNullableNum(parsed.convenience_fee),
-    tax: toNullableNum(parsed.tax),
-    fnb_total: toNullableNum(parsed.fnb_total),
-    total_paid: toNullableNum(parsed.total_paid),
-    currency: parsed.currency || '₹',
-    runtime_mins: Number(parsed.runtime_mins) || 140,
-    genres: Array.isArray(parsed.genres) && parsed.genres.length ? parsed.genres : ['Drama'],
-    release_date: parsed.release_date || '',
-    source_app: parsed.source_app || 'Screenshot',
-    confidence: Number(parsed.confidence) || 0.85,
-    status: 'confirmed',
-    ocr_error: '',
-  };
+  return validateAndNormalizeTicket(parsed, fileName);
 }

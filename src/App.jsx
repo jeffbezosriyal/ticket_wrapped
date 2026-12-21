@@ -6,12 +6,13 @@ import {
   DEFAULT_PROFILE,
   SLIDE_META,
 } from './data/constants.js';
-import { normalizeStr, toNullableNum, safeLoadJSON } from './utils/formatters.js';
+import { normalizeStr, toNullableNum, safeLoadJSON, classifyReleaseDelta } from './utils/formatters.js';
 import { findDuplicateGroups, mergeTicketPair, computeStats } from './utils/analytics.js';
 import { sfx } from './utils/audio.js';
 import { buildZipBlob } from './utils/zipBuilder.js';
 import {
   getEnvGeminiKey,
+  isSupportedImageFile,
   compressImageToDataUrl,
   extractTicketWithGemini,
 } from './services/geminiVision.js';
@@ -29,20 +30,21 @@ import WrappedDeck from './components/WrappedDeck.jsx';
 import ShareStudioModal from './components/ShareStudioModal.jsx';
 import PosterReceiptModal from './components/PosterReceiptModal.jsx';
 import ScreenshotModal from './components/ScreenshotModal.jsx';
+import SupportTab from './components/SupportTab.jsx';
 
 const INITIAL_MANUAL_DRAFT = {
   title: '',
-  language: 'English',
+  language: '',
   formats: 'IMAX 2D',
   theater_name: '',
-  show_date: '2026-12-20',
-  show_time: '20:30',
-  seat_ids: 'G10',
+  show_date: '',
+  show_time: '',
+  seat_ids: '',
   seat_count: 1,
   total_paid: '',
   convenience_fee: '',
-  runtime_mins: 145,
-  genres: 'Action, Sci-Fi',
+  runtime_mins: '',
+  genres: '',
   currency: '₹',
 };
 
@@ -75,6 +77,7 @@ export default function App() {
   const [bufferMins, setBufferMins] = useState(0);
   const [soundOn, setSoundOn] = useState(true);
   const [slideIdx, setSlideIdx] = useState(0);
+  const [isFullScreen, setIsFullScreen] = useState(false);
 
   const [shareOpen, setShareOpen] = useState(false);
   const [selectedSlides, setSelectedSlides] = useState([10, 4, 1, 11]);
@@ -96,6 +99,7 @@ export default function App() {
 
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
+  const autoEnrichedRef = useRef(false);
 
   const showToast = useCallback((msg, tone = 'ok') => {
     setToast({ msg, tone });
@@ -104,9 +108,31 @@ export default function App() {
   }, []);
 
   useEffect(() => { sfx.enabled = soundOn; }, [soundOn]);
+  useEffect(() => {
+    if (activeTab !== 'wrapped' && isFullScreen) setIsFullScreen(false);
+  }, [activeTab, isFullScreen]);
+  useEffect(() => {
+    if (!isFullScreen) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [isFullScreen]);
   useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tickets)); } catch {} }, [tickets]);
   useEffect(() => { try { localStorage.setItem(POSTERS_KEY, JSON.stringify(customPosters)); } catch {} }, [customPosters]);
   useEffect(() => { try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch {} }, [profile]);
+
+  // Automatically backfill missing banners/posters & release dates for saved tickets on mount
+  useEffect(() => {
+    if (autoEnrichedRef.current) return;
+    const needsEnrich = tickets.some((t) => !t.poster_url || !t.backdrop_url || !t.release_date);
+    if (!needsEnrich || tickets.length === 0) return;
+    autoEnrichedRef.current = true;
+    enrichTicketsBatch(tickets, tmdbKey)
+      .then(({ tickets: updated, enrichedCount }) => {
+        if (enrichedCount > 0) setTickets(updated);
+      })
+      .catch(() => {});
+  }, [tickets, tmdbKey]);
 
   const activeTickets = useMemo(() => tickets.filter((t) => t.status !== 'duplicate_skipped'), [tickets]);
   const duplicateGroups = useMemo(() => findDuplicateGroups(tickets), [tickets]);
@@ -137,9 +163,10 @@ export default function App() {
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') {
-        setShareOpen(false);
-        setSelectedPosterTicket(null);
-        setPreviewThumb(null);
+        if (shareOpen) { setShareOpen(false); return; }
+        if (selectedPosterTicket) { setSelectedPosterTicket(null); return; }
+        if (previewThumb) { setPreviewThumb(null); return; }
+        if (isFullScreen) { setIsFullScreen(false); return; }
         return;
       }
       if (activeTab === 'wrapped' && !shareOpen && !selectedPosterTicket && !previewThumb) {
@@ -149,15 +176,13 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTab, shareOpen, selectedPosterTicket, previewThumb, slideIdx, goSlide]);
+  }, [activeTab, shareOpen, selectedPosterTicket, previewThumb, isFullScreen, slideIdx, goSlide]);
 
   const handleFiles = async (fileList) => {
     if (activeTab === 'processing') return;
-    const files = Array.from(fileList || []).filter(
-      (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(f.name)
-    );
+    const files = Array.from(fileList || []).filter(isSupportedImageFile);
     if (files.length === 0) {
-      setUploadErrors(['Drop PNG, JPG, or WebP screenshots.']);
+      setUploadErrors(['Please select image files (PNG, JPG, WebP, HEIC/HEIF, AVIF, GIF, BMP, TIFF, or SVG).']);
       return;
     }
 
@@ -195,6 +220,7 @@ export default function App() {
     setReviewThumbs((prev) => ({ ...prev, ...newThumbs }));
     setSlideIdx(0);
     setActiveTab('wrapped');
+    setIsFullScreen(true);
     if (errors.length > 0) showToast(`${errors.length} screenshot(s) couldn't be read.`, 'err');
   };
 
@@ -218,7 +244,7 @@ export default function App() {
       title: t.title || '',
       theater_name: t.theater_name || '',
       screen_label: t.screen_label || '',
-      language: t.language || 'English',
+      language: t.language || '',
       format_tags_str: (t.format_tags || []).join(', '),
       genres_str: (t.genres || []).join(', '),
       show_date: t.show_date || '',
@@ -233,7 +259,7 @@ export default function App() {
       tax: t.tax ?? '',
       fnb_total: t.fnb_total ?? '',
       total_paid: t.total_paid ?? '',
-      runtime_mins: t.runtime_mins || 140,
+      runtime_mins: t.runtime_mins ?? '',
     });
   };
 
@@ -242,31 +268,38 @@ export default function App() {
     const seatArr = editDraft.seat_ids_str.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
     const fmtArr = editDraft.format_tags_str.split(',').map((s) => s.trim()).filter(Boolean);
     const genreArr = editDraft.genres_str.split(',').map((s) => s.trim()).filter(Boolean);
+    const rtNum = Number(editDraft.runtime_mins);
+    const dateCheck = classifyReleaseDelta(editDraft.show_date, editDraft.release_date);
+    const nextWarnings = [];
+    if (!editDraft.show_date) nextWarnings.push('Show date not printed on ticket');
+    if (dateCheck?.isError && dateCheck.label) nextWarnings.push(dateCheck.label);
     setTickets((prev) =>
       prev.map((x) =>
         x.id === id
           ? {
               ...x,
               title: editDraft.title.trim() || x.title,
-              theater_name: editDraft.theater_name.trim() || 'Local Cinema',
+              theater_name: editDraft.theater_name.trim(),
               screen_label: editDraft.screen_label.trim(),
-              language: editDraft.language.trim() || 'English',
-              format_tags: fmtArr.length ? fmtArr : ['2D'],
-              genres: genreArr.length ? genreArr : ['Drama'],
+              language: editDraft.language.trim(),
+              format_tags: fmtArr,
+              genres: genreArr,
               show_date: editDraft.show_date,
               show_time: editDraft.show_time,
               release_date: editDraft.release_date,
+              date_check: dateCheck,
+              integrity_warnings: nextWarnings,
               seat_ids: seatArr,
-              seat_count: Math.max(1, Number(editDraft.seat_count) || seatArr.length || 1),
-              seat_tier: editDraft.seat_tier || 'Standard',
+              seat_count: Number(editDraft.seat_count) > 0 ? Math.round(Number(editDraft.seat_count)) : seatArr.length > 0 ? seatArr.length : null,
+              seat_tier: editDraft.seat_tier || '',
               currency: editDraft.currency.trim() || '₹',
               base_price: toNullableNum(editDraft.base_price),
               convenience_fee: toNullableNum(editDraft.convenience_fee),
               tax: toNullableNum(editDraft.tax),
               fnb_total: toNullableNum(editDraft.fnb_total),
               total_paid: toNullableNum(editDraft.total_paid),
-              runtime_mins: Math.max(40, Number(editDraft.runtime_mins) || 140),
-              status: 'confirmed',
+              runtime_mins: Number.isFinite(rtNum) && rtNum > 30 ? Math.round(rtNum) : null,
+              status: dateCheck?.isError || !editDraft.show_date ? 'needs_review' : 'confirmed',
               ocr_error: '',
             }
           : x
@@ -296,20 +329,21 @@ export default function App() {
     if (editingId === id) { setEditingId(null); setEditDraft(null); }
   };
 
-  const handleAddManual = (e) => {
+  const handleAddManual = async (e) => {
     e.preventDefault();
     if (!manualDraft.title.trim()) { showToast('Enter a movie title first.', 'err'); return; }
     const totalVal = manualDraft.total_paid === '' ? null : Number(manualDraft.total_paid);
     const feeVal = manualDraft.convenience_fee === '' ? null : Number(manualDraft.convenience_fee);
-    const item = {
+    const rtVal = Number(manualDraft.runtime_mins);
+    const rawItem = {
       id: `m-${Date.now()}`,
       title: manualDraft.title.trim(),
-      language: manualDraft.language.trim() || 'English',
+      language: manualDraft.language.trim(),
       format_tags: manualDraft.formats.split(',').map((s) => s.trim()).filter(Boolean),
-      theater_name: manualDraft.theater_name.trim() || 'Local Cinema',
+      theater_name: manualDraft.theater_name.trim(),
       screen_label: '',
-      show_date: manualDraft.show_date || '2026-12-20',
-      show_time: manualDraft.show_time || '20:00',
+      show_date: manualDraft.show_date || '',
+      show_time: manualDraft.show_time || '',
       seat_ids: manualDraft.seat_ids.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
       seat_count: Math.max(1, Number(manualDraft.seat_count) || 1),
       seat_tier: 'Prime',
@@ -319,17 +353,18 @@ export default function App() {
       fnb_total: null,
       total_paid: totalVal,
       currency: manualDraft.currency || '₹',
-      runtime_mins: Math.max(40, Number(manualDraft.runtime_mins) || 140),
+      runtime_mins: Number.isFinite(rtVal) && rtVal > 30 ? Math.round(rtVal) : null,
       genres: manualDraft.genres.split(',').map((s) => s.trim()).filter(Boolean),
       release_date: '',
       source_app: 'Manual Entry',
       confidence: 1,
       status: 'confirmed',
     };
-    setTickets((prev) => [item, ...prev]);
+    const { ticket: enriched } = await enrichTicketMetadata(rawItem, tmdbKey);
+    setTickets((prev) => [enriched, ...prev]);
     setManualOpen(false);
     setManualDraft((d) => ({ ...d, title: '', theater_name: '', total_paid: '', convenience_fee: '' }));
-    showToast(`Added "${item.title}" to your 2026 reel.`);
+    showToast(`Added "${enriched.title}" to your 2026 reel.`);
   };
 
   const handlePosterUpload = async (title, file) => {
@@ -363,7 +398,7 @@ export default function App() {
       setTickets(updated);
       showToast(
         enrichedCount > 0
-          ? `Fetched posters & metadata for ${enrichedCount} ticket(s)!`
+          ? `Fetched banners & release dates for ${enrichedCount} ticket(s)!`
           : 'No additional posters found — upload custom posters instead.'
       );
     } catch (err) {
@@ -475,7 +510,7 @@ export default function App() {
       if (navigator.canShare && navigator.canShare({ files })) {
         await navigator.share({
           title: 'My TicketWrapped 2026',
-          text: `My 2026 movie archetype is ${stats.winningArchetype.name} (${stats.fhi}/100 Format IQ)! #TicketWrapped2026`,
+          text: `My 2026 movie archetype is ${stats.winningArchetype.name} ${stats.hasFormatData ? ` (${stats.fhi}/100 Format IQ)` : ''}! #TicketWrapped2026`,
           files,
         });
         showToast('Shared to Story sheet!');
@@ -490,7 +525,8 @@ export default function App() {
   };
 
   const handleCopyCaption = async () => {
-    const caption = `My 2026 in the dark: ${stats.N} screenings, ${stats.hMovie.toFixed(1)} hrs offline, ${stats.fhi}/100 Format IQ — officially ${stats.winningArchetype.name}. "${profile.hotTake}" #TicketWrapped2026 #TW2026`;
+    const hrsText = stats.runtimeCount > 0 ? `${stats.hMovie.toFixed(1)} hrs offline, ` : '';
+    const caption = `My 2026 in the dark: ${stats.N} screenings, ${hrsText}${stats.hasFormatData ? `${stats.fhi}/100 Format IQ — ` : ''}officially ${stats.winningArchetype.name}. "${profile.hotTake}" #TicketWrapped2026 #TW2026`;
     try {
       await navigator.clipboard.writeText(caption);
       showToast('Copied Story caption to clipboard!');
@@ -500,9 +536,10 @@ export default function App() {
   };
 
   const getCustomSrc = (t) => customPosters[normalizeStr(t?.title)] || t?.poster_url || null;
+  const getBannerSrc = (t) => customPosters[normalizeStr(t?.title)] || t?.backdrop_url || t?.poster_url || null;
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-[#fff8eb] flex flex-col overflow-x-hidden">
+    <div className="min-h-screen bg-[#09090b] text-[#f8f8f6] flex flex-col overflow-x-hidden">
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -516,9 +553,12 @@ export default function App() {
           <UploadTab
             onFiles={handleFiles}
             onOpenManual={() => { setManualOpen(true); setActiveTab('review'); }}
+            onClearAll={handleClearAll}
             errors={uploadErrors}
             existingCount={activeTickets.length}
-            onViewWrapped={() => { setSlideIdx(0); setActiveTab('wrapped'); }}
+            onViewWrapped={() => { setSlideIdx(0); setActiveTab('wrapped'); setIsFullScreen(true); }}
+            profile={profile}
+            onChangeProfile={(patch) => setProfile((p) => ({ ...p, ...patch }))}
           />
         )}
 
@@ -537,7 +577,7 @@ export default function App() {
             onChangeManualDraft={(patch) => setManualDraft((d) => ({ ...d, ...patch }))}
             onAddManual={handleAddManual}
             onClearAll={handleClearAll}
-            onLaunchWrapped={() => { setSlideIdx(0); setActiveTab('wrapped'); }}
+            onLaunchWrapped={() => { setSlideIdx(0); setActiveTab('wrapped'); setIsFullScreen(true); }}
             onMergeGroup={handleMergeGroup}
             onEnrichAll={handleEnrichAll}
             enriching={enriching}
@@ -558,6 +598,8 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'support' && <SupportTab onShowToast={showToast} />}
+
         {activeTab === 'wrapped' && (
           <WrappedDeck
             stats={stats}
@@ -573,10 +615,14 @@ export default function App() {
             hideMoney={hideMoney}
             onToggleHideMoney={() => setHideMoney((h) => !h)}
             getCustomSrc={getCustomSrc}
+            getBannerSrc={getBannerSrc}
             onSelectPosterTicket={setSelectedPosterTicket}
             onOpenShareSlide={openShareWithSlide}
             onOpenShareAll={() => setShareOpen(true)}
             onGoUpload={() => setActiveTab('upload')}
+            isFullScreen={isFullScreen}
+            onEnterFullScreen={() => setIsFullScreen(true)}
+            onExitFullScreen={() => setIsFullScreen(false)}
           />
         )}
       </main>
@@ -611,6 +657,7 @@ export default function App() {
       <PosterReceiptModal
         ticket={selectedPosterTicket}
         customSrc={getCustomSrc(selectedPosterTicket)}
+        bannerSrc={getBannerSrc(selectedPosterTicket)}
         hideMoney={hideMoney}
         onPosterUpload={handlePosterUpload}
         onClose={() => setSelectedPosterTicket(null)}
@@ -620,8 +667,8 @@ export default function App() {
 
       {toast && (
         <div
-          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 border-2 border-black shadow-hard-black font-mono-tech text-xs font-bold ${
-            toast.tone === 'err' ? 'bg-[#ff4d9d] text-white' : 'bg-[#b8ff2c] text-black'
+          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full font-mono-tech text-xs font-bold shadow-xl ${
+            toast.tone === 'err' ? 'bg-[#ff2e93] text-white' : 'bg-[#1ed760] text-black'
           }`}
         >
           {toast.msg}

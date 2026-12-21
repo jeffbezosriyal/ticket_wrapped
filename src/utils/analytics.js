@@ -1,16 +1,20 @@
 import { ARCHETYPE_DEFS } from '../data/constants.js';
 import {
   normalizeStr,
+  isValidISODate,
+  normalizeISODate,
   getFormatWeight,
   getPrimaryFormatLabel,
   parseSeatZone,
   parseTimeMinutes,
   daysBetween,
+  classifyReleaseDelta,
 } from './formatters.js';
 
 /**
- * Deterministic deduplication, field-merging, Format Hunter Index (FHI),
- * 6-axis Viewer DNA vector, archetype classifier, and micro-badge engine.
+ * Deterministic deduplication, field-merging, strict zero-assumption analytics,
+ * release-date cross-checking, Format Hunter Index (FHI), 6-axis Viewer DNA,
+ * archetype classifier, and micro-badge engine.
  */
 
 export function getDedupeKey(t) {
@@ -37,7 +41,7 @@ export function findDuplicateGroups(tickets) {
 
 /**
  * Merges duplicate ticket screenshots (e.g. order confirmation + M-Ticket QR)
- * by preferring non-empty values for every field and unioning tags/genres.
+ * by preferring non-empty verified values without inventing defaults.
  */
 export function mergeTicketPair(group) {
   const pick = (field) => {
@@ -55,31 +59,44 @@ export function mergeTicketPair(group) {
   const mergedGenres = Array.from(
     new Set(group.flatMap((g) => (Array.isArray(g.genres) ? g.genres : [])).filter(Boolean))
   );
+  const showDate = normalizeISODate(pick('show_date'));
+  const releaseDate = normalizeISODate(pick('release_date'));
+  const pickedSeatCount = pick('seat_count');
+  const seatIds = pick('seat_ids') || [];
+
   return {
     ...group[0],
     id: group[0].id,
     title: pick('title'),
-    language: pick('language'),
-    format_tags: mergedFormats.length ? mergedFormats : ['2D'],
-    theater_name: pick('theater_name'),
-    screen_label: pick('screen_label'),
-    show_date: pick('show_date'),
-    show_time: pick('show_time'),
-    seat_ids: pick('seat_ids') || [],
-    seat_count: pick('seat_count') || 1,
-    seat_tier: pick('seat_tier') || 'Standard',
+    language: pick('language') || '',
+    format_tags: mergedFormats,
+    theater_name: pick('theater_name') || '',
+    screen_label: pick('screen_label') || '',
+    show_date: showDate,
+    show_time: pick('show_time') || '',
+    seat_ids: seatIds,
+    seat_count:
+      Number.isFinite(Number(pickedSeatCount)) && Number(pickedSeatCount) > 0
+        ? Math.round(Number(pickedSeatCount))
+        : seatIds.length > 0
+        ? seatIds.length
+        : null,
+    seat_tier: pick('seat_tier') || '',
     base_price: pick('base_price'),
     convenience_fee: pick('convenience_fee'),
     tax: pick('tax'),
     fnb_total: pick('fnb_total'),
     total_paid: pick('total_paid'),
-    currency: pick('currency') || '₹',
-    runtime_mins: pick('runtime_mins') || 140,
-    genres: mergedGenres.length ? mergedGenres : ['Drama'],
-    release_date: pick('release_date'),
+    currency: pick('currency') || '',
+    runtime_mins: Number(pick('runtime_mins')) > 30 ? Number(pick('runtime_mins')) : null,
+    genres: mergedGenres,
+    release_date: releaseDate,
+    poster_url: pick('poster_url') || '',
+    backdrop_url: pick('backdrop_url') || '',
+    date_check: classifyReleaseDelta(showDate, releaseDate),
     source_app: Array.from(new Set(group.map((g) => g.source_app).filter(Boolean))).join(' + '),
     confidence: Math.max(...group.map((g) => Number(g.confidence) || 0.9)),
-    status: 'confirmed',
+    status: showDate ? 'confirmed' : 'needs_review',
   };
 }
 
@@ -96,6 +113,11 @@ function shannonEntropyNorm(countsObj) {
   return Math.min(100, Math.max(0, (h / maxH) * 100));
 }
 
+function isRealVenueName(name) {
+  const n = normalizeStr(name);
+  return Boolean(n && n !== 'unknown cinema' && n !== 'edit cinema name' && n !== 'local cinema');
+}
+
 export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } = {}) {
   const tickets = (rawTickets || []).filter((t) => t.status !== 'duplicate_skipped');
   const N = tickets.length;
@@ -107,6 +129,7 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
     crownedEntry: null,
     hMovie: 0,
     hTotal: 0,
+    runtimeCount: 0,
     pricedCount: 0,
     totalSpend: 0,
     avgPerSeat: 0,
@@ -114,21 +137,42 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
     feePercent: 0,
     costPerHour: 0,
     currency: '₹',
-    fhi: 0,
-    fhiLabel: 'Storyline Loyalist',
-    topFormat: 'Standard 2D',
+    fhi: null,
+    fhiLabel: 'Not Printed',
+    hasFormatData: false,
+    formatKnownCount: 0,
+    topFormat: null,
     topFormatTicket: null,
     tierCounts: {},
-    cinemaAge: 24,
+    cinemaAge: null,
     hasOpeningData: false,
+    hasSeatData: false,
+    hasSeatCountData: false,
+    seatCountKnown: 0,
+    soloCount: 0,
+    hasTimeData: false,
+    datedCount: 0,
+    timedCount: 0,
+    firstFilm: null,
+    lastFilm: null,
+    dateSpanDays: 0,
+    fdfsCount: 0,
+    openingWeekendCount: 0,
+    openingEligible: 0,
+    classicCount: 0,
+    dateMismatchCount: 0,
+    dateMismatchTickets: [],
+    avgDaysAfterRelease: null,
+    fastestCatch: null,
+    timelineTickets: [],
     dna: { V: 0, F: 0, U: 0, L: 0, X: 0, D: 0, S: 0 },
     winningArchetype: ARCHETYPE_DEFS.trailer_watcher,
     runnerUpArchetype: null,
-    schedulePersona: 'Flexible Cinephile',
+    schedulePersona: 'Not Enough Data',
     tasteLabel: 'Open Canvas',
     topVenue: null,
     venueCount: 0,
-    topZone: 'Middle Sweet Spot',
+    topZone: null,
     monthCounts: Array(12).fill(0),
     genreCounts: {},
     langCounts: {},
@@ -146,20 +190,33 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
     const k = normalizeStr(t.title) || t.id;
     if (!filmGroups.has(k)) filmGroups.set(k, { ticket: t, count: 0 });
     filmGroups.get(k).count += 1;
+    // Prefer a ticket in the group that has a poster_url / backdrop_url
+    if ((!filmGroups.get(k).ticket.poster_url && t.poster_url) || (!filmGroups.get(k).ticket.backdrop_url && t.backdrop_url)) {
+      filmGroups.get(k).ticket = t;
+    }
   });
   const uniqueEntries = Array.from(filmGroups.values());
   const uniqueFilms = uniqueEntries.length;
   const uniquePosterTickets = uniqueEntries.map((e) => e.ticket);
   const crownedEntry = [...uniqueEntries].sort((a, b) => b.count - a.count)[0] || null;
 
-  // Watch hours (pure movie vs optional trailers/interval buffer)
-  const totalRuntimeMins = tickets.reduce((acc, t) => acc + (Number(t.runtime_mins) || 140), 0);
+  // Verified watch hours (strictly sums tickets with real runtime_mins > 30; never fabricates)
+  let totalRuntimeMins = 0;
+  let runtimeCount = 0;
+  tickets.forEach((t) => {
+    const rt = Number(t.runtime_mins);
+    if (Number.isFinite(rt) && rt > 30) {
+      totalRuntimeMins += rt;
+      runtimeCount += 1;
+    }
+  });
   const hMovie = totalRuntimeMins / 60;
-  const hTotal = hMovie + (N * bufferMins) / 60;
+  const hTotal = hMovie + (runtimeCount * bufferMins) / 60;
 
-  const byRuntime = [...uniquePosterTickets].sort(
-    (a, b) => (Number(a.runtime_mins) || 140) - (Number(b.runtime_mins) || 140)
+  const withRuntime = uniquePosterTickets.filter(
+    (t) => Number.isFinite(Number(t.runtime_mins)) && Number(t.runtime_mins) > 30
   );
+  const byRuntime = [...withRuntime].sort((a, b) => Number(a.runtime_mins) - Number(b.runtime_mins));
   const shortestFilm = byRuntime[0] || null;
   const longestFilm = byRuntime[byRuntime.length - 1] || null;
 
@@ -171,7 +228,12 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
   let pricedCount = 0;
 
   tickets.forEach((t) => {
-    const seats = Math.max(1, Number(t.seat_count) || (Array.isArray(t.seat_ids) ? t.seat_ids.length : 1));
+    const knownSeats =
+      Number.isFinite(Number(t.seat_count)) && Number(t.seat_count) > 0
+        ? Math.round(Number(t.seat_count))
+        : Array.isArray(t.seat_ids) && t.seat_ids.length > 0
+        ? t.seat_ids.length
+        : null;
     const hasExplicitTotal =
       t.total_paid !== null && t.total_paid !== undefined && !Number.isNaN(Number(t.total_paid));
     const hasComponents =
@@ -185,11 +247,16 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
         (Number(t.tax) || 0) +
         (Number(t.fnb_total) || 0);
     const rawFee = Number(t.convenience_fee) || 0;
-    const divisor = splitMode === 'share' ? seats : 1;
+    const divisor = splitMode === 'share' && knownSeats ? knownSeats : 1;
     totalSpend += rawTotal / divisor;
     totalFees += rawFee / divisor;
-    totalSeatsPriced += splitMode === 'share' ? 1 : seats;
-    pricedHours += (Number(t.runtime_mins) || 140) / 60;
+    if (knownSeats) {
+      totalSeatsPriced += splitMode === 'share' ? 1 : knownSeats;
+    }
+    const rt = Number(t.runtime_mins);
+    if (Number.isFinite(rt) && rt > 30) {
+      pricedHours += rt / 60;
+    }
     pricedCount += 1;
   });
 
@@ -197,19 +264,23 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
   const costPerHour = pricedHours > 0 ? totalSpend / pricedHours : 0;
   const feePercent = totalSpend > 0 ? (totalFees / totalSpend) * 100 : 0;
 
-  // Format Hunter Index (FHI: 70% consistency + 30% distinct format exploration)
+  // Format Hunter Index (strictly over tickets where format_tags were actually printed — zero assumptions)
   const tierCounts = {};
   const formatCounts = {};
   const distinctNonStandard = new Set();
   let weightSum = 0;
+  let formatKnownCount = 0;
   let bestFmtTicket = null;
   let bestFmtWeight = -1;
 
   tickets.forEach((t) => {
-    const { weight, tier } = getFormatWeight(t.format_tags);
+    const tags = Array.isArray(t.format_tags) ? t.format_tags.filter(Boolean) : [];
+    if (tags.length === 0) return;
+    formatKnownCount += 1;
+    const { weight, tier } = getFormatWeight(tags);
     weightSum += weight;
     tierCounts[tier] = (tierCounts[tier] || 0) + 1;
-    const label = getPrimaryFormatLabel(t.format_tags);
+    const label = getPrimaryFormatLabel(tags);
     formatCounts[label] = (formatCounts[label] || 0) + 1;
     if (weight > 0) distinctNonStandard.add(normalizeStr(label));
     if (weight > bestFmtWeight) {
@@ -218,19 +289,25 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
     }
   });
 
-  const fhi = Math.round(100 * (0.7 * (weightSum / N) + 0.3 * Math.min(1, distinctNonStandard.size / 4)));
-  const fhiLabel =
-    fhi >= 75
-      ? 'Certified Format Hunter'
-      : fhi >= 50
-      ? 'Format Enthusiast'
-      : fhi >= 20
-      ? 'Occasional Upgrader'
-      : 'Storyline Loyalist';
+  const hasFormatData = formatKnownCount > 0;
+  const fhi = hasFormatData
+    ? Math.round(100 * (0.7 * (weightSum / formatKnownCount) + 0.3 * Math.min(1, distinctNonStandard.size / 4)))
+    : null;
+  const fhiLabel = !hasFormatData
+    ? 'Format Not Printed'
+    : fhi >= 75
+    ? 'Certified Format Hunter'
+    : fhi >= 50
+    ? 'Format Enthusiast'
+    : fhi >= 20
+    ? 'Occasional Upgrader'
+    : 'Storyline Loyalist';
 
-  const topFormat = Object.entries(formatCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Standard 2D';
+  const topFormat = hasFormatData
+    ? Object.entries(formatCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || null
+    : null;
 
-  // Venue, seat zone, timing, genre & language tallies
+  // Venue, seat zone, timing, date & release-date cross-check tallies
   const venueCounts = {};
   const zoneCounts = {};
   const monthCounts = Array(12).fill(0);
@@ -238,69 +315,133 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
   const langCounts = {};
   const dayCounts = {};
 
+  let datedCount = 0;
+  let timedCount = 0;
   let lateNightCount = 0;
   let offPeakCount = 0;
-  let openingCount = 0;
+  let fdfsCount = 0;
+  let openingWeekendCount = 0;
   let openingEligible = 0;
+  let classicCount = 0;
+  let theatricalDeltaSum = 0;
+  let theatricalDeltaCount = 0;
   let vipTierCount = 0;
+  let seatCountKnown = 0;
   let soloCount = 0;
 
+  const dateMismatchTickets = [];
+  const timelineTickets = [];
+  let fastestCatch = null;
+
   tickets.forEach((t) => {
-    const vName = (t.theater_name || 'Local Cinema').trim();
-    venueCounts[vName] = (venueCounts[vName] || 0) + 1;
+    if (isRealVenueName(t.theater_name)) {
+      const vName = t.theater_name.trim();
+      venueCounts[vName] = (venueCounts[vName] || 0) + 1;
+    }
 
     const z = parseSeatZone(t.seat_ids);
-    zoneCounts[z] = (zoneCounts[z] || 0) + 1;
+    if (z) {
+      zoneCounts[z] = (zoneCounts[z] || 0) + 1;
+    }
 
-    if (t.show_date) {
+    const validDate = isValidISODate(t.show_date);
+    const validRelease = isValidISODate(t.release_date);
+    const mins = parseTimeMinutes(t.show_time);
+
+    if (mins !== null) {
+      timedCount += 1;
+      if (mins >= 21 * 60) lateNightCount += 1;
+    }
+
+    if (validDate) {
+      datedCount += 1;
       dayCounts[t.show_date] = (dayCounts[t.show_date] || 0) + 1;
-      const d = new Date(`${t.show_date}T00:00:00`);
-      if (!Number.isNaN(d.getTime())) {
-        monthCounts[d.getMonth()] += 1;
-        const dow = d.getDay();
-        const mins = parseTimeMinutes(t.show_time);
-        if ((dow >= 1 && dow <= 4) || (mins !== null && mins < 16 * 60)) {
-          offPeakCount += 1;
-        }
+      const [y, m, d] = t.show_date.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      monthCounts[dt.getUTCMonth()] += 1;
+      const dow = dt.getUTCDay();
+      if ((dow >= 1 && dow <= 4) || (mins !== null && mins < 16 * 60)) {
+        offPeakCount += 1;
       }
-      if (t.release_date) {
-        const diff = daysBetween(t.show_date, t.release_date);
-        if (diff !== null && diff >= 0) {
+
+      const dateCheck = validRelease ? classifyReleaseDelta(t.show_date, t.release_date) : null;
+      timelineTickets.push({ ...t, date_check: dateCheck });
+
+      if (dateCheck) {
+        const diff = dateCheck.daysAfterRelease;
+        if (dateCheck.isError || dateCheck.status === 'pre_release_mismatch' || dateCheck.status === 'post_release_mismatch') {
+          dateMismatchTickets.push({ ...t, date_check: dateCheck });
+        } else {
           openingEligible += 1;
-          if (diff <= 3) openingCount += 1;
+          if (diff <= 0) fdfsCount += 1;
+          if (diff <= 3) openingWeekendCount += 1;
+          theatricalDeltaSum += Math.max(0, diff);
+          theatricalDeltaCount += 1;
+          if (!fastestCatch || diff < fastestCatch.daysAfterRelease) {
+            fastestCatch = { ticket: t, daysAfterRelease: diff, dateCheck };
+          }
         }
       }
     }
 
-    const mins = parseTimeMinutes(t.show_time);
-    if (mins !== null && mins >= 21 * 60) lateNightCount += 1;
-
     if (/(vip|recliner|gold|insignia|luxe)/i.test(t.seat_tier || '')) vipTierCount += 1;
-    if ((Number(t.seat_count) || 1) === 1) soloCount += 1;
+    const explicitSeats =
+      Number.isFinite(Number(t.seat_count)) && Number(t.seat_count) > 0
+        ? Math.round(Number(t.seat_count))
+        : Array.isArray(t.seat_ids) && t.seat_ids.length > 0
+        ? t.seat_ids.length
+        : null;
+    if (explicitSeats !== null) {
+      seatCountKnown += 1;
+      if (explicitSeats === 1) soloCount += 1;
+    }
 
     (Array.isArray(t.genres) ? t.genres : []).forEach((g) => {
-      if (g) genreCounts[g] = (genreCounts[g] || 0) + 1;
+      const cleanG = String(g || '').trim();
+      if (cleanG) genreCounts[cleanG] = (genreCounts[cleanG] || 0) + 1;
     });
-    const lang = (t.language || 'Unknown').trim();
-    langCounts[lang] = (langCounts[lang] || 0) + 1;
+    const lang = String(t.language || '').trim();
+    if (lang && normalizeStr(lang) !== 'unknown') {
+      langCounts[lang] = (langCounts[lang] || 0) + 1;
+    }
   });
+
+  // Chronological timeline (strictly real dates)
+  timelineTickets.sort((a, b) => {
+    const dc = a.show_date.localeCompare(b.show_date);
+    if (dc !== 0) return dc;
+    return (a.show_time || '').localeCompare(b.show_time || '');
+  });
+  const firstFilm = timelineTickets[0] || null;
+  const lastFilm = timelineTickets[timelineTickets.length - 1] || null;
+  const dateSpanDays =
+    firstFilm && lastFilm ? Math.max(0, daysBetween(lastFilm.show_date, firstFilm.show_date) || 0) : 0;
+
+  const avgDaysAfterRelease =
+    theatricalDeltaCount > 0 ? Math.round((theatricalDeltaSum / theatricalDeltaCount) * 10) / 10 : null;
 
   const sortedVenues = Object.entries(venueCounts).sort((a, b) => b[1] - a[1]);
   const topVenue = sortedVenues[0] ? { name: sortedVenues[0][0], count: sortedVenues[0][1] } : null;
   const venueCount = sortedVenues.length;
-  const topZone = Object.entries(zoneCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Middle Sweet Spot';
+  const sortedZones = Object.entries(zoneCounts).sort((a, b) => b[1] - a[1]);
+  const topZone = sortedZones[0]?.[0] || null;
+  const hasSeatData = Boolean(topZone);
+  const hasSeatCountData = seatCountKnown > 0;
 
-  // 6-axis Viewer DNA vector (0–100)
+  // 6-axis Viewer DNA vector (0–100, strictly from verified signals — zero fake fallbacks)
   const V = Math.min(100, Math.round((N / 24) * 100));
-  const F = fhi;
+  const F = hasFormatData ? fhi : 0;
   const hasOpeningData = openingEligible > 0;
-  const U = hasOpeningData ? Math.round((openingCount / openingEligible) * 100) : 45;
-  const L = Math.round((lateNightCount / N) * 100);
-  const S = Math.round((offPeakCount / N) * 100);
+  const U = hasOpeningData ? Math.round((openingWeekendCount / openingEligible) * 100) : 0;
+  const hasTimeData = timedCount > 0;
+  const L = timedCount > 0 ? Math.round((lateNightCount / timedCount) * 100) : 0;
+  const S = datedCount > 0 ? Math.round((offPeakCount / datedCount) * 100) : 0;
   const spendLow = currency === '₹' ? 200 : 10;
   const spendHigh = currency === '₹' ? 650 : 28;
   const spendScore =
-    pricedCount > 0 ? Math.max(0, Math.min(100, ((avgPerSeat - spendLow) / (spendHigh - spendLow)) * 100)) : 40;
+    pricedCount > 0 && avgPerSeat > 0
+      ? Math.max(0, Math.min(100, ((avgPerSeat - spendLow) / (spendHigh - spendLow)) * 100))
+      : 0;
   const X = Math.round(0.6 * spendScore + 0.4 * ((vipTierCount / N) * 100));
   const D = Math.round((shannonEntropyNorm(genreCounts) + shannonEntropyNorm(langCounts)) / 2);
 
@@ -312,13 +453,13 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
 
   if (N >= 3) {
     const scores = [
-      { def: ARCHETYPE_DEFS.format_purist, score: 0.6 * F + 0.25 * X + 0.15 * V, priority: 8 },
-      { def: ARCHETYPE_DEFS.fdfs_prophet, score: 0.6 * U + 0.25 * V + 0.15 * L, priority: 7 },
-      { def: ARCHETYPE_DEFS.midnight_projectionist, score: 0.6 * L + 0.25 * V + 0.15 * S, priority: 6 },
-      { def: ARCHETYPE_DEFS.velvet_recliner, score: 0.65 * X + 0.2 * F + 0.15 * (100 - S), priority: 5 },
+      { def: ARCHETYPE_DEFS.format_purist, score: hasFormatData ? 0.6 * F + 0.25 * X + 0.15 * V : 0, priority: 8 },
+      { def: ARCHETYPE_DEFS.fdfs_prophet, score: hasOpeningData ? 0.6 * U + 0.25 * V + 0.15 * L : 0, priority: 7 },
+      { def: ARCHETYPE_DEFS.midnight_projectionist, score: hasTimeData ? 0.6 * L + 0.25 * V + 0.15 * S : 0, priority: 6 },
+      { def: ARCHETYPE_DEFS.velvet_recliner, score: pricedCount > 0 || vipTierCount > 0 ? 0.65 * X + 0.2 * F + 0.15 * (100 - S) : 0, priority: 5 },
       { def: ARCHETYPE_DEFS.festival_nomad, score: 0.65 * D + 0.25 * V + 0.1 * S, priority: 4 },
       { def: ARCHETYPE_DEFS.box_office_regular, score: 0.7 * V + 0.15 * D + 0.15 * U, priority: 2 },
-      { def: ARCHETYPE_DEFS.matinee_tactician, score: 0.65 * S + 0.2 * (100 - X) + 0.15 * V, priority: 3 },
+      { def: ARCHETYPE_DEFS.matinee_tactician, score: datedCount > 0 ? 0.65 * S + 0.2 * (100 - X) + 0.15 * V : 0, priority: 3 },
     ];
     if (N >= 3 && N <= 7) {
       scores.push({
@@ -332,74 +473,98 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
     runnerUpArchetype = scores[1]?.def || null;
   }
 
-  // Playful personality labels
-  const cinemaAge = Math.max(
-    17,
-    Math.min(68, Math.round(28 + (D - 45) * 0.2 + (S - 35) * 0.16 - (L - 35) * 0.14 - (U - 40) * 0.12))
-  );
+  // Playful personality labels (only computed when underlying verified signals exist)
+  const hasAgeSignals = datedCount > 0 || timedCount > 0 || Object.keys(genreCounts).length > 0;
+  const urgencyContribution = hasOpeningData ? (U - 40) * 0.12 : 0;
+  const cinemaAge = hasAgeSignals
+    ? Math.max(
+        17,
+        Math.min(68, Math.round(28 + (D - 45) * 0.2 + (S - 35) * 0.16 - (L - 35) * 0.14 - urgencyContribution))
+      )
+    : null;
   const schedulePersona =
-    L >= 45
+    !hasTimeData && datedCount === 0
+      ? 'No Showtimes Printed'
+      : hasTimeData && L >= 45
       ? 'Night-Owl Vampire'
-      : S >= 50
+      : datedCount > 0 && S >= 50
       ? 'Weekday Matinee Ninja'
-      : U >= 50
+      : hasOpeningData && U >= 50
       ? 'Opening-Day Sprinter'
       : 'Prime-Time Loyalist';
-  const topGenre = Object.entries(genreCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Cinema';
+  const topGenre = Object.entries(genreCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   const tasteLabel =
     D >= 72
       ? 'World-Cinema Omnivore'
       : Object.keys(langCounts).length >= 3
       ? 'Polyglot Cinephile'
-      : `${topGenre} Devotee`;
+      : topGenre
+      ? `${topGenre} Devotee`
+      : 'Unclassified Reel';
 
-  // Micro-badges
+  // Micro-badges (strictly earned from real verified data)
   const badges = [];
-  if (feePercent > 11) {
+  if (fdfsCount >= 1) {
+    badges.push({
+      title: 'FDFS HUNTER',
+      desc: `${fdfsCount} opening-day / premiere catch${fdfsCount > 1 ? 'es' : ''}`,
+      color: '#1ed760',
+      rot: -2,
+    });
+  }
+  if (feePercent > 11 && pricedCount > 0) {
     badges.push({
       title: 'APP FEE SURVIVOR',
       desc: `${feePercent.toFixed(1)}% paid to booking apps`,
-      color: '#ff4d9d',
-      rot: -2,
+      color: '#ff2e93',
+      rot: 2,
     });
   }
   if (crownedEntry && crownedEntry.count >= 2) {
     badges.push({
       title: 'REWATCH ROYALTY',
       desc: `${crownedEntry.ticket.title} ×${crownedEntry.count}`,
-      color: '#ffd166',
-      rot: 2,
+      color: '#ffd60a',
+      rot: -1.5,
     });
   }
   if (Object.values(dayCounts).some((c) => c >= 2)) {
     badges.push({
       title: 'DOUBLE FEATURE',
       desc: '2+ movies in a single day',
-      color: '#b8ff2c',
-      rot: -1.5,
+      color: '#c4f000',
+      rot: 1.5,
     });
   }
   if (venueCount >= 4) {
     badges.push({
       title: 'THEATER HOPPER',
       desc: `${venueCount} different cinemas scouted`,
-      color: '#00f5ff',
-      rot: 2,
+      color: '#00f0ff',
+      rot: -1,
     });
   }
-  if (longestFilm && (Number(longestFilm.runtime_mins) || 0) >= 165) {
+  if (longestFilm && Number(longestFilm.runtime_mins) >= 165) {
     badges.push({
       title: 'ENDURANCE RUNNER',
       desc: `Survived ${longestFilm.runtime_mins}m runtime`,
-      color: '#ff8a00',
-      rot: -1,
+      color: '#ff5714',
+      rot: 2,
+    });
+  }
+  if (classicCount >= 1) {
+    badges.push({
+      title: 'TIME TRAVELER',
+      desc: `${classicCount} classic re-release${classicCount > 1 ? 's' : ''} in theaters`,
+      color: '#8338ec',
+      rot: -1.5,
     });
   }
   if (soloCount >= 3) {
     badges.push({
       title: 'SOLO CINEPHILE',
-      desc: `${soloCount} solo dark-room missions`,
-      color: '#1028ff',
+      desc: `${soloCount} verified solo missions`,
+      color: '#1e40ff',
       rot: 1.5,
     });
   }
@@ -411,6 +576,7 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
     crownedEntry,
     hMovie,
     hTotal,
+    runtimeCount,
     pricedCount,
     totalSpend,
     avgPerSeat,
@@ -420,11 +586,32 @@ export function computeStats(rawTickets, { splitMode = 'full', bufferMins = 0 } 
     currency,
     fhi,
     fhiLabel,
+    hasFormatData,
+    formatKnownCount,
     topFormat,
     topFormatTicket: bestFmtTicket || uniquePosterTickets[0] || null,
     tierCounts,
     cinemaAge,
     hasOpeningData,
+    hasSeatData,
+    hasSeatCountData,
+    seatCountKnown,
+    soloCount,
+    hasTimeData,
+    datedCount,
+    timedCount,
+    firstFilm,
+    lastFilm,
+    dateSpanDays,
+    fdfsCount,
+    openingWeekendCount,
+    openingEligible,
+    classicCount,
+    dateMismatchCount: dateMismatchTickets.length,
+    dateMismatchTickets,
+    avgDaysAfterRelease,
+    fastestCatch,
+    timelineTickets,
     dna,
     winningArchetype,
     runnerUpArchetype,
