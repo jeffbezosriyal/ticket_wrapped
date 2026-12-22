@@ -81,7 +81,7 @@ export default function App() {
 
   const [shareOpen, setShareOpen] = useState(false);
   const [selectedSlides, setSelectedSlides] = useState([10, 4, 1, 11]);
-  const [shareTheme, setShareTheme] = useState('acid');
+  const [shareTheme, setShareTheme] = useState('original');
   const [hideMoney, setHideMoney] = useState(false);
   const [includeAddYours, setIncludeAddYours] = useState(true);
   const [previewSlideId, setPreviewSlideId] = useState(11);
@@ -154,9 +154,15 @@ export default function App() {
 
   const openShareWithSlide = useCallback((id) => {
     setPreviewSlideId(id);
-    setSelectedSlides((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setSelectedSlides([id]);
     setShareOpen(true);
   }, []);
+
+  const openSharePack = useCallback(() => {
+    setPreviewSlideId(slideIdx);
+    setSelectedSlides([10, 4, 1, 11]);
+    setShareOpen(true);
+  }, [slideIdx]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -454,17 +460,23 @@ export default function App() {
     return new Promise((res) => c.toBlob((blob) => res(blob), 'image/png'));
   };
 
+  const triggerBlobDownload = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
   const handleDownloadSingle = async () => {
     setExportBusy(true);
     try {
       const blob = await renderSlideToBlob(previewSlideId);
       if (!blob) throw new Error('PNG render failed');
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `TicketWrapped-2026-Slide${String(previewSlideId + 1).padStart(2, '0')}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const meta = SLIDE_META[previewSlideId] || SLIDE_META[0];
+      const themeSuffix = shareTheme && shareTheme !== 'original' ? `-${shareTheme}` : '';
+      triggerBlobDownload(blob, `TicketWrapped-2026-${meta.num}-${meta.short}${themeSuffix}.png`);
       showToast('Saved 1080×1920 IG/Snap-safe PNG!');
     } catch (err) {
       showToast(err.message || 'Export failed', 'err');
@@ -477,20 +489,16 @@ export default function App() {
     setExportBusy(true);
     try {
       const files = [];
+      const themeSuffix = shareTheme && shareTheme !== 'original' ? `_${shareTheme}` : '';
       for (const id of ids) {
         const blob = await renderSlideToBlob(id);
         if (!blob) continue;
         const buf = new Uint8Array(await blob.arrayBuffer());
         const meta = SLIDE_META.find((s) => s.id === id);
-        files.push({ name: `TicketWrapped_${meta?.num || id}_${meta?.short || 'Slide'}.png`, data: buf });
+        files.push({ name: `TicketWrapped_${meta?.num || id}_${meta?.short || 'Slide'}${themeSuffix}.png`, data: buf });
       }
       const zipBlob = buildZipBlob(files);
-      const url = URL.createObjectURL(zipBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `TicketWrapped-2026-StoryPack-${files.length}.zip`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      triggerBlobDownload(zipBlob, `TicketWrapped-2026-StoryPack-${files.length}.zip`);
       showToast(`Downloaded ${files.length}-slide Story Pack (.zip)!`);
     } catch (err) {
       showToast(err.message || 'ZIP export failed', 'err');
@@ -501,25 +509,42 @@ export default function App() {
   const handleNativeShare = async () => {
     setExportBusy(true);
     try {
-      const ids = selectedSlides.length ? selectedSlides.slice(0, 4) : [previewSlideId];
+      // Ensure previewSlideId is always included when sharing a subset
+      const rawIds = selectedSlides.length ? [...selectedSlides] : [previewSlideId];
+      const orderedIds = rawIds.includes(previewSlideId)
+        ? [previewSlideId, ...rawIds.filter((id) => id !== previewSlideId)]
+        : rawIds;
+      const ids = orderedIds.slice(0, 4);
+
       const files = [];
       for (const id of ids) {
         const blob = await renderSlideToBlob(id);
-        if (blob) files.push(new File([blob], `TicketWrapped-2026-${id + 1}.png`, { type: 'image/png' }));
+        const meta = SLIDE_META[id] || SLIDE_META[0];
+        if (blob) {
+          files.push(new File([blob], `TicketWrapped-2026-${meta.num}-${meta.short}.png`, { type: 'image/png' }));
+        }
       }
+
+      if (files.length === 0) throw new Error('Could not render slide PNG');
+
       if (navigator.canShare && navigator.canShare({ files })) {
         await navigator.share({
           title: 'My TicketWrapped 2026',
-          text: `My 2026 movie archetype is ${stats.winningArchetype.name} ${stats.hasFormatData ? ` (${stats.fhi}/100 Format IQ)` : ''}! #TicketWrapped2026`,
+          text: `My 2026 movie archetype is ${stats.winningArchetype.name}${stats.hasFormatData ? ` (${stats.fhi}/100 Format IQ)` : ''}! #TicketWrapped2026`,
           files,
         });
         showToast('Shared to Story sheet!');
-      } else {
-        await handleDownloadSingle();
+      } else if (files.length === 1) {
+        triggerBlobDownload(files[0], files[0].name);
         showToast('Native share unavailable here — saved PNG instead!');
+      } else {
+        await handleDownloadZip();
+        showToast('Native share unavailable here — downloaded Story Pack (.zip)!');
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') showToast('Share canceled or unavailable.', 'err');
+      if (err?.name !== 'AbortError') {
+        showToast('Share unavailable — try Download PNG or ZIP.', 'err');
+      }
     }
     setExportBusy(false);
   };
@@ -618,7 +643,7 @@ export default function App() {
             getBannerSrc={getBannerSrc}
             onSelectPosterTicket={setSelectedPosterTicket}
             onOpenShareSlide={openShareWithSlide}
-            onOpenShareAll={() => setShareOpen(true)}
+            onOpenShareAll={openSharePack}
             onGoUpload={() => setActiveTab('upload')}
             isFullScreen={isFullScreen}
             onEnterFullScreen={() => setIsFullScreen(true)}
